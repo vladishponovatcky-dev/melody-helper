@@ -160,13 +160,41 @@ int main()
     juce::MemoryBlock st; p.getStateInformation (st);
     MelodyHelperProcessor p2; p2.setStateInformation (st.getData(), (int) st.getSize());
     std::cout << "Состояние восстановлено: " << p2.getCapturedCount() << " нот\n";
-    if (auto* shotPath = std::getenv ("MH_SHOT"))
+    // окно закрыли и открыли снова: варианты и выбор остаются; и переживают сохранение проекта
     {
-        p2.genre.store (1);
-        std::unique_ptr<juce::AudioProcessorEditor> ed (p2.createEditor());
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds());
-        juce::File f (shotPath); f.deleteFile();
-        juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+        MelodyHelperProcessor q;
+        q.setCapturedNotes (cap);
+        int nVar = 0, sel = -1; juce::String firstTitle;
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> ed (q.createEditor());
+            nVar = (int) q.session.variants.size();
+            if (nVar > 3) q.session.selected = 2;
+            sel = q.session.selected;
+            if (nVar > 0) { q.session.variants[0].title = "Mine"; firstTitle = "Mine"; }
+        }
+        std::unique_ptr<juce::AudioProcessorEditor> ed2 (q.createEditor());
+        const bool keep = nVar > 0 && (int) q.session.variants.size() == nVar && q.session.selected == sel
+                          && q.session.variants[0].title == firstTitle;
+        ed2.reset();
+        juce::MemoryBlock ms; q.getStateInformation (ms);
+        MelodyHelperProcessor q2; q2.setStateInformation (ms.getData(), (int) ms.getSize());
+        const bool persisted = (int) q2.session.variants.size() == nVar && q2.session.selected == sel
+                               && q2.session.variants[0].title == firstTitle && q2.session.analysis.valid
+                               && q2.session.variants[0].notes.size() == q.session.variants[0].notes.size();
+        std::cout << "Повторное открытие окна: вариантов " << nVar << ", сохранено " << keep << ", в проекте " << persisted << "\n";
+        if (! keep || ! persisted) return 1;
+        if (auto* shotPath = std::getenv ("MH_SHOT"))
+        {
+            for (int dark = 0; dark < 2; ++dark)
+            {
+                q2.session.darkTheme = dark == 1;
+                q2.drumsOn.store (true);
+                std::unique_ptr<juce::AudioProcessorEditor> ed (q2.createEditor());
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+                juce::File f (juce::String (shotPath).replace (".png", dark ? "-dark.png" : ".png")); f.deleteFile();
+                juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+            }
+        }
     }
     bool ok = total > 40 && cap.size() == 10 && peakPass > 0.01f && peak > 0.01f && tail < 0.02f && p2.getCapturedCount() == 10;
     std::cout << (ok ? "OK" : "FAIL") << "\n";

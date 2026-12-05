@@ -8,6 +8,23 @@
 
 #include "Sounds.h"
 
+// Всё, что видно в окне: живёт в процессоре, чтобы не терялось при закрытии окна и сохранялось в проекте
+struct EditorSession
+{
+    NoteList melody;
+    Analysis analysis;
+    std::vector<Variant> variants;
+    int selected = -1;
+    juce::int64 seed = 1;
+    ChordList chords;
+    int playing = -2;       // -2 тишина, -1 оригинал, >=0 вариант
+    bool scratchMode = false;
+    int chordKeyRoot = -1; bool chordKeyMinor = false; double chordLen = 0;
+    juce::String info, details, status;
+    int listScroll = 0;
+    bool darkTheme = false;
+};
+
 class MelodyHelperProcessor : public juce::AudioProcessor
 {
 public:
@@ -76,6 +93,8 @@ public:
     bool isPausedWithHost() const { return armed.load(); }
     void setBarLength (double b) { barLenForDrums.store (b); }
     std::atomic<float> adventurous { 0.3f };
+    EditorSession session;   // только из потока сообщений
+    std::atomic<int> sessionLoads { 0 };   // растёт, когда FL загрузил состояние (окно перерисует всё)
 
 private:
     juce::Synthesiser melodySynth, chordSynth;
@@ -111,6 +130,8 @@ private:
     juce::SpinLock chordLock;
     ChordList chords;
 
+    void writeSession (juce::XmlElement&) const;
+    void readSession (const juce::XmlElement&);
     void renderPreview (juce::MidiBuffer& out, int numSamples, double bpm, bool hostPlaying, double hostPpq, double barLen);
     std::vector<std::pair<int, int>> drumHits; // (сэмпл, инструмент)
     void stopAllPreviewNotes (juce::MidiBuffer& out, int sample);

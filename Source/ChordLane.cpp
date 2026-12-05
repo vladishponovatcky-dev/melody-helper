@@ -32,12 +32,12 @@ void ChordLane::paint (juce::Graphics& g)
     if (chords.empty())
     {
         g.setColour (Theme::dim);
-        g.setFont (13.0f);
-        g.drawText (juce::String::fromUTF8 ("Аккорды появятся после «Анализ»"), getLocalBounds(), juce::Justification::centred);
+        g.setFont (Theme::font (13.0f));
+        g.drawText (juce::String::fromUTF8 ("Аккорды появятся после «Анализ» или «Сгенерировать»"), getLocalBounds(), juce::Justification::centred);
         return;
     }
     // такты
-    g.setColour (Theme::text.withAlpha (0.12f));
+    g.setColour (Theme::text.withAlpha (0.10f));
     for (double b = bar; b < L - 0.001; b += bar) g.fillRect (xOf (b), r.getY(), 1.0f, r.getHeight());
 
     for (int i = 0; i < (int) chords.size(); ++i)
@@ -49,13 +49,13 @@ void ChordLane::paint (juce::Graphics& g)
                                    active ? Theme::accent.darker (0.2f) : Theme::chordBottom, cr.getX(), cr.getBottom(), false);
         g.setGradientFill (grad);
         g.fillRoundedRectangle (cr, 6.0f);
-        g.setColour (hov ? Theme::accent : Theme::accent.withAlpha (0.35f));
-        g.drawRoundedRectangle (cr, 6.0f, hov ? 1.6f : 1.0f);
+        g.setColour (hov ? Theme::accent : (Theme::dark ? Theme::cardBorder.brighter (0.3f) : Theme::cardBorder.darker (0.05f)));
+        g.drawRoundedRectangle (cr, 6.0f, hov ? 1.5f : 1.0f);
 
         g.setColour (active ? juce::Colours::white : Theme::text);
-        g.setFont (juce::FontOptions (cr.getWidth() > 60 ? 17.0f : 13.0f, juce::Font::bold));
+        g.setFont (Theme::fontBold (cr.getWidth() > 60 ? 16.0f : 12.5f));
         g.drawText (Chords::name (c, root, minor), cr.withTrimmedTop (8), juce::Justification::centred);
-        g.setFont (11.0f);
+        g.setFont (Theme::fontMed (10.5f));
         g.setColour (active ? juce::Colours::white.withAlpha (0.85f) : Theme::dim);
         g.drawText (Chords::roman (c, root, minor), cr.reduced (6, 3), juce::Justification::topLeft);
     }
@@ -63,7 +63,7 @@ void ChordLane::paint (juce::Graphics& g)
     if (hover >= 0 && held < 0)
     {
         g.setColour (Theme::dim);
-        g.setFont (10.5f);
+        g.setFont (Theme::font (10.5f));
         g.drawText (juce::String::fromUTF8 ("колесо — аккорд · Shift+колесо — тип · край — длина · ПКМ — меню"),
                     getLocalBounds().reduced (8, 2), juce::Justification::bottomRight);
     }

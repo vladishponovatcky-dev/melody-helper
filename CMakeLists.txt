@@ -28,7 +28,8 @@ juce_add_plugin(MelodyHelper
     FORMATS VST3)
 
 file(GLOB MH_SAMPLES ${CMAKE_CURRENT_SOURCE_DIR}/Samples/*.flac)
-juce_add_binary_data(MelodyHelperData SOURCES FLScript/MelodyHelper.pyscript.in ${MH_SAMPLES})
+file(GLOB MH_FONTS ${CMAKE_CURRENT_SOURCE_DIR}/Fonts/*.ttf)
+juce_add_binary_data(MelodyHelperData SOURCES FLScript/MelodyHelper.pyscript.in ${MH_SAMPLES} ${MH_FONTS})
 target_link_libraries(MelodyHelper PRIVATE MelodyHelperData)
 
 target_sources(MelodyHelper PRIVATE

@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "Analyzer.h"
 #include "PluginEditor.h"
 
 // ================= Процессор =================
@@ -382,6 +383,7 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
         e->setAttribute ("l", n.length);
         e->setAttribute ("v", (double) n.velocity);
     }
+    writeSession (xml);
     copyXmlToBinary (xml, dest);
 }
 
@@ -416,7 +418,134 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
             notes.push_back ({ e->getIntAttribute ("p"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l"),
                                (float) e->getDoubleAttribute ("v", 0.8) });
         setCapturedNotes (notes);
+        readSession (*xml);
     }
+}
+
+// ---- состояние окна (варианты, выбор, мелодия) ----
+namespace
+{
+void writeNotes (juce::XmlElement& parent, const char* tag, const NoteList& notes)
+{
+    auto* list = parent.createNewChildElement (tag);
+    for (auto& n : notes)
+    {
+        auto* e = list->createNewChildElement ("n");
+        e->setAttribute ("p", n.pitch);
+        e->setAttribute ("s", n.start);
+        e->setAttribute ("l", n.length);
+        e->setAttribute ("v", (double) n.velocity);
+        if (n.channel != 1) e->setAttribute ("c", n.channel);
+    }
+}
+
+NoteList readNotes (const juce::XmlElement* list)
+{
+    NoteList out;
+    if (list == nullptr) return out;
+    for (auto* e : list->getChildWithTagNameIterator ("n"))
+    {
+        MNote n;
+        n.pitch = e->getIntAttribute ("p", 60);
+        n.start = e->getDoubleAttribute ("s");
+        n.length = e->getDoubleAttribute ("l", 0.5);
+        n.velocity = (float) e->getDoubleAttribute ("v", 0.8);
+        n.channel = e->getIntAttribute ("c", 1);
+        out.push_back (n);
+    }
+    return out;
+}
+}
+
+void MelodyHelperProcessor::writeSession (juce::XmlElement& xml) const
+{
+    const auto& s = session;
+    auto* e = xml.createNewChildElement ("session");
+    e->setAttribute ("dark", s.darkTheme);
+    if (! s.analysis.valid) return;
+    const auto& a = s.analysis;
+    e->setAttribute ("keyRoot", a.keyRoot);
+    e->setAttribute ("minor", a.minor);
+    e->setAttribute ("lengthBeats", a.lengthBeats);
+    e->setAttribute ("bars", a.bars);
+    e->setAttribute ("bpb", a.beatsPerBar);
+    e->setAttribute ("octaveLimit", a.octaveLimit);
+    e->setAttribute ("center", a.center);
+    e->setAttribute ("manualKey", a.manualKey);
+    e->setAttribute ("density", a.density);
+    e->setAttribute ("avgLength", a.avgLength);
+    e->setAttribute ("sync", a.syncopation);
+    e->setAttribute ("lowest", a.lowest);
+    e->setAttribute ("highest", a.highest);
+    e->setAttribute ("summary", a.summary);
+    e->setAttribute ("selected", s.selected);
+    e->setAttribute ("seed", juce::String (s.seed));
+    e->setAttribute ("scratch", s.scratchMode);
+    e->setAttribute ("info", s.info);
+    writeNotes (*e, "melody", s.melody);
+    for (auto& v : s.variants)
+    {
+        auto* ve = e->createNewChildElement ("variant");
+        ve->setAttribute ("title", v.title);
+        ve->setAttribute ("kind", v.kind);
+        ve->setAttribute ("desc", v.description);
+        ve->setAttribute ("tip", v.tip);
+        ve->setAttribute ("source", v.source);
+        ve->setAttribute ("why", v.why);
+        ve->setAttribute ("score", v.score);
+        ve->setAttribute ("len", v.lengthBeats);
+        writeNotes (*ve, "notes", v.notes);
+    }
+}
+
+void MelodyHelperProcessor::readSession (const juce::XmlElement& xml)
+{
+    EditorSession s;
+    if (auto* e = xml.getChildByName ("session"))
+    {
+        s.darkTheme = e->getBoolAttribute ("dark", false);
+        if (e->hasAttribute ("keyRoot"))
+        {
+            auto& a = s.analysis;
+            a.beatsPerBar = e->getDoubleAttribute ("bpb", 4.0);
+            Analyzer::setKey (a, e->getIntAttribute ("keyRoot"), e->getBoolAttribute ("minor"));
+            a.lengthBeats = e->getDoubleAttribute ("lengthBeats", 4.0);
+            a.bars = e->getIntAttribute ("bars", 1);
+            a.octaveLimit = e->getIntAttribute ("octaveLimit");
+            a.center = e->getIntAttribute ("center", 66);
+            a.manualKey = e->getBoolAttribute ("manualKey");
+            a.density = e->getDoubleAttribute ("density", 1.0);
+            a.avgLength = e->getDoubleAttribute ("avgLength", 0.5);
+            a.syncopation = e->getDoubleAttribute ("sync");
+            a.lowest = e->getIntAttribute ("lowest", 60);
+            a.highest = e->getIntAttribute ("highest", 72);
+            a.summary = e->getStringAttribute ("summary");
+            a.valid = true;
+            s.selected = e->getIntAttribute ("selected", -1);
+            s.seed = e->getStringAttribute ("seed", "1").getLargeIntValue();
+            s.scratchMode = e->getBoolAttribute ("scratch");
+            s.info = e->getStringAttribute ("info");
+            s.melody = readNotes (e->getChildByName ("melody"));
+            for (auto* ve : e->getChildWithTagNameIterator ("variant"))
+            {
+                Variant v;
+                v.title = ve->getStringAttribute ("title");
+                v.kind = ve->getStringAttribute ("kind");
+                v.description = ve->getStringAttribute ("desc");
+                v.tip = ve->getStringAttribute ("tip");
+                v.source = ve->getStringAttribute ("source");
+                v.why = ve->getStringAttribute ("why");
+                v.score = ve->getDoubleAttribute ("score");
+                v.lengthBeats = ve->getDoubleAttribute ("len", a.lengthBeats);
+                v.notes = readNotes (ve->getChildByName ("notes"));
+                s.variants.push_back (std::move (v));
+            }
+            if (s.selected >= (int) s.variants.size()) s.selected = -1;
+            s.chords = getChords();
+        }
+    }
+    session = std::move (s);
+    ++sessionLoads;
 }
 
 juce::AudioProcessorEditor* MelodyHelperProcessor::createEditor() { return new MelodyHelperEditor (*this); }

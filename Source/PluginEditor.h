@@ -66,21 +66,30 @@ private:
     std::unique_ptr<juce::SliderParameterAttachment> volAttach;
     void updateDrumStyle();
 
-    NoteList melody;
-    Analysis analysis;
-    std::vector<Variant> variants;
-    int selected = -1;
-    juce::int64 seed = 1;
-    ChordList chords;
-    int playing = -2;       // -2 тишина, -1 оригинал, >=0 вариант
+    // состояние живёт в процессоре — не теряется при закрытии окна
+    EditorSession& ses = proc.session;
+    NoteList& melody = ses.melody;
+    Analysis& analysis = ses.analysis;
+    std::vector<Variant>& variants = ses.variants;
+    int& selected = ses.selected;
+    juce::int64& seed = ses.seed;
+    ChordList& chords = ses.chords;
+    int& playing = ses.playing;
+    bool& scratchMode = ses.scratchMode;
+    int& chordKeyRoot = ses.chordKeyRoot; bool& chordKeyMinor = ses.chordKeyMinor; double& chordLen = ses.chordLen;
     int lastHostNum = 4, lastHostDen = 4;
-    int chordKeyRoot = -1; bool chordKeyMinor = false; double chordLen = 0;
+    int lastSessionLoads = 0;
+    juce::TextButton themeBtn;
+    juce::Label variantsTitle, rollTitle, detailsTitle, versionLabel;
+    std::vector<juce::Rectangle<int>> cards;
+    void restoreFromSession();
+    void applyTheme();
+    void saveTexts();
 
     void analyse();
     void generateChords();
     void generateLines (bool arpeggio);
     bool ensureAnalysis();
-    bool scratchMode = false;
     void chordsChanged();
     void restartPreview (bool keepPosition);
     NoteList withChords (const NoteList& n) const;
