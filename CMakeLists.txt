@@ -27,7 +27,8 @@ juce_add_plugin(MelodyHelper
     VST3_CATEGORIES Instrument Tools
     FORMATS VST3)
 
-juce_add_binary_data(MelodyHelperData SOURCES FLScript/MelodyHelper.pyscript.in)
+file(GLOB MH_SAMPLES ${CMAKE_CURRENT_SOURCE_DIR}/Samples/*.flac)
+juce_add_binary_data(MelodyHelperData SOURCES FLScript/MelodyHelper.pyscript.in ${MH_SAMPLES})
 target_link_libraries(MelodyHelper PRIVATE MelodyHelperData)
 
 target_sources(MelodyHelper PRIVATE

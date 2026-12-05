@@ -209,10 +209,13 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     soundTitle.setText (RU ("Звук"), juce::dontSendNotification);
     setupLabel (soundTitle, 14.0f, textCol);
     soundTitle.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-    melSoundLabel.setText (RU ("Мелодия:"), juce::dontSendNotification);
-    chordSoundLabel.setText (RU ("Аккорды:"), juce::dontSendNotification);
+    melodyToggle.setButtonText (RU ("Мелодия"));
+    melodyToggle.setTooltip (RU ("Включить/выключить мелодию при прослушивании"));
+    melodyToggle.setToggleState (proc.melodyOn.load(), juce::dontSendNotification);
+    melodyToggle.onClick = [this] { proc.melodyOn.store (melodyToggle.getToggleState()); };
+    addAndMakeVisible (melodyToggle);
     volLabel.setText (RU ("Громкость"), juce::dontSendNotification);
-    for (auto* l : { &melSoundLabel, &chordSoundLabel, &volLabel }) setupLabel (*l, 13.0f, textCol);
+    setupLabel (volLabel, 13.0f, textCol);
     auto fillPresets = [] (juce::ComboBox& box)
     {
         juce::String group;
@@ -263,7 +266,8 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     chordGenBtn.setButtonText (RU ("Сгенерировать"));
     chordGenBtn.setTooltip (RU ("Новые аккорды под мелодию в текущей тональности"));
     chordGenBtn.onClick = [this] { seed = juce::Random::getSystemRandom().nextInt64(); generateChords(); };
-    chordsToggle.setButtonText (RU ("Играть с мелодией"));
+    chordsToggle.setButtonText (RU ("Аккорды"));
+    chordsToggle.setTooltip (RU ("Включить/выключить аккорды при прослушивании"));
     chordsToggle.setToggleState (proc.chordsInPreview.load(), juce::dontSendNotification);
     chordsToggle.onClick = [this] { proc.chordsInPreview.store (chordsToggle.getToggleState()); restartPreview (true); };
     addAndMakeVisible (chordsToggle);
@@ -363,13 +367,14 @@ void MelodyHelperEditor::resized()
 
     r.removeFromTop (4);
     auto row3 = r.removeFromTop (30);
-    soundTitle.setBounds (row3.removeFromLeft (50));
-    melSoundLabel.setBounds (row3.removeFromLeft (68));
-    melSoundBox.setBounds (row3.removeFromLeft (150).reduced (2));
-    chordSoundLabel.setBounds (row3.removeFromLeft (70));
-    chordSoundBox.setBounds (row3.removeFromLeft (150).reduced (2));
+    soundTitle.setBounds (row3.removeFromLeft (48));
+    melodyToggle.setBounds (row3.removeFromLeft (92));
+    melSoundBox.setBounds (row3.removeFromLeft (140).reduced (2));
     row3.removeFromLeft (8);
-    drumsToggle.setBounds (row3.removeFromLeft (95));
+    chordsToggle.setBounds (row3.removeFromLeft (92));
+    chordSoundBox.setBounds (row3.removeFromLeft (140).reduced (2));
+    row3.removeFromLeft (8);
+    drumsToggle.setBounds (row3.removeFromLeft (92));
     kitBox.setBounds (row3.removeFromLeft (120).reduced (2));
     drumLevelSlider.setBounds (row3.removeFromLeft (70));
     row3.removeFromLeft (6);
@@ -400,7 +405,6 @@ void MelodyHelperEditor::resized()
     chordsTitle.setBounds (chordBar.removeFromLeft (80));
     chordGenBtn.setBounds (chordBar.removeFromLeft (130).reduced (1));
     chordBar.removeFromLeft (8);
-    chordsToggle.setBounds (chordBar.removeFromLeft (170));
     advRight.setBounds (chordBar.removeFromRight (60));
     advSlider.setBounds (chordBar.removeFromRight (140));
     advLeft.setBounds (chordBar.removeFromRight (70));

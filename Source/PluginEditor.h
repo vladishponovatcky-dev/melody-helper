@@ -61,7 +61,7 @@ private:
     juce::TooltipWindow tooltips { this, 600 };
     juce::Label soundTitle, melSoundLabel, chordSoundLabel, volLabel;
     juce::ComboBox melSoundBox, chordSoundBox, kitBox;
-    juce::ToggleButton drumsToggle;
+    juce::ToggleButton drumsToggle, melodyToggle;
     juce::Slider volSlider, drumLevelSlider;
     std::unique_ptr<juce::SliderParameterAttachment> volAttach;
     void updateDrumStyle();

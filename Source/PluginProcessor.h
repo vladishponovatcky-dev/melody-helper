@@ -65,8 +65,9 @@ public:
     std::atomic<int> keyChoice { 0 };        // 0 = как в мелодии, 1..12 мажор C..B, 13..24 минор C..B
     std::atomic<int> octaves { 0 };          // 0 = без ограничения
     std::atomic<bool> chordsInPreview { true };
-    std::atomic<int> melodyPreset { 1 };     // пианино
-    std::atomic<int> chordPreset { 9 };      // пэд
+    std::atomic<int> melodyPreset { 0 };     // рояль
+    std::atomic<int> chordPreset { 1 };      // электропиано
+    std::atomic<bool> melodyOn { true };
     std::atomic<bool> drumsOn { false };
     std::atomic<int> drumKit { 0 };
     std::atomic<int> drumStyle { 0 };        // семейство жанра 0..5 (+ особые)
@@ -80,6 +81,9 @@ private:
     juce::Synthesiser melodySynth, chordSynth;
     DrumMachine drums;
     juce::SmoothedValue<float> gainSmooth;
+    juce::Reverb reverb;
+    juce::AudioBuffer<float> instBuffer;
+    bool lastMelodyOn = true, lastChordsOn = true;
     bool wasPlaying = false;
     std::atomic<bool> armed { false };       // прослушивание на паузе вместе с FL
     std::atomic<double> barLenForDrums { 4.0 };

@@ -24,13 +24,20 @@ bool MelodyHelperProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
     return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
 }
 
-void MelodyHelperProcessor::prepareToPlay (double sampleRate, int)
+void MelodyHelperProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    instBuffer.setSize (2, juce::jmax (samplesPerBlock, 4096));
     melodySynth.setCurrentPlaybackSampleRate (sampleRate);
     chordSynth.setCurrentPlaybackSampleRate (sampleRate);
     drums.prepare (sampleRate);
     uiMidi.reset (sampleRate);
     gainSmooth.reset (sampleRate, 0.05);
+    reverb.setSampleRate (sampleRate);
+    juce::Reverb::Parameters rp;
+    rp.roomSize = 0.55f; rp.damping = 0.5f; rp.wetLevel = 0.16f; rp.dryLevel = 0.9f; rp.width = 1.0f;
+    reverb.setParameters (rp);
+    reverb.reset();
+    SampleLibrary::get(); // загрузить сэмплы заранее
     gainSmooth.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
 }
 
@@ -139,18 +146,29 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         synthMidi.addEvents (ui, 0, numSamples, 0);
     }
 
-    // разделяем: канал 2 — аккорды, остальное — мелодия
+    // разделяем: канал 2 — аккорды, остальное — мелодия; выключенные дорожки не звучат
+    const bool melOn = melodyOn.load(), chOn = chordsInPreview.load();
     juce::MidiBuffer melMidi, chordMidi;
+    if (! melOn && lastMelodyOn) melMidi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+    if (! chOn && lastChordsOn) chordMidi.addEvent (juce::MidiMessage::allNotesOff (2), 0);
+    lastMelodyOn = melOn; lastChordsOn = chOn;
     for (const auto meta : synthMidi)
     {
         const auto m = meta.getMessage();
-        if (m.getChannel() == 2) chordMidi.addEvent (m, meta.samplePosition);
-        else melMidi.addEvent (m, meta.samplePosition);
+        const bool isChord = m.getChannel() == 2;
+        if (m.isNoteOn() && ((isChord && ! chOn) || (! isChord && ! melOn))) continue;
+        (isChord ? chordMidi : melMidi).addEvent (m, meta.samplePosition);
     }
 
     buffer.clear();
-    melodySynth.renderNextBlock (buffer, melMidi, 0, numSamples);
-    chordSynth.renderNextBlock (buffer, chordMidi, 0, numSamples);
+    instBuffer.setSize (2, numSamples, false, false, true); // без перевыделения, если хватает
+    instBuffer.clear();
+    melodySynth.renderNextBlock (instBuffer, melMidi, 0, numSamples);
+    chordSynth.renderNextBlock (instBuffer, chordMidi, 0, numSamples);
+    reverb.processStereo (instBuffer.getWritePointer (0), instBuffer.getWritePointer (1), numSamples);
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        buffer.addFrom (ch, 0, instBuffer, juce::jmin (ch, 1), 0, numSamples, buffer.getNumChannels() == 1 ? 0.5f : 1.0f);
+    if (buffer.getNumChannels() == 1) buffer.addFrom (0, 0, instBuffer, 1, 0, numSamples, 0.5f);
 
     // ударные — с точностью до сэмпла
     {
@@ -340,6 +358,8 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("octaves", octaves.load());
     xml.setAttribute ("chordsInPreview", chordsInPreview.load());
     xml.setAttribute ("adventurous", (double) adventurous.load());
+    xml.setAttribute ("soundsVersion", 5);
+    xml.setAttribute ("melodyOn", melodyOn.load());
     xml.setAttribute ("melodyPreset", melodyPreset.load());
     xml.setAttribute ("chordPreset", chordPreset.load());
     xml.setAttribute ("drumsOn", drumsOn.load());
@@ -378,8 +398,11 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         octaves.store (xml->getIntAttribute ("octaves", 0));
         chordsInPreview.store (xml->getBoolAttribute ("chordsInPreview", true));
         adventurous.store ((float) xml->getDoubleAttribute ("adventurous", 0.3));
-        melodyPreset.store (juce::jlimit (0, Sounds::numPresets() - 1, xml->getIntAttribute ("melodyPreset", 1)));
-        chordPreset.store (juce::jlimit (0, Sounds::numPresets() - 1, xml->getIntAttribute ("chordPreset", 9)));
+        // звуки поменялись в 0.5 — старые номера не переносим
+        const bool newSounds = xml->getIntAttribute ("soundsVersion", 0) >= 5;
+        melodyPreset.store (newSounds ? juce::jlimit (0, Sounds::numPresets() - 1, xml->getIntAttribute ("melodyPreset", 0)) : Sounds::defaultMelody());
+        chordPreset.store (newSounds ? juce::jlimit (0, Sounds::numPresets() - 1, xml->getIntAttribute ("chordPreset", 1)) : Sounds::defaultChords());
+        melodyOn.store (xml->getBoolAttribute ("melodyOn", true));
         drumsOn.store (xml->getBoolAttribute ("drumsOn", false));
         drumKit.store (xml->getIntAttribute ("drumKit", 0));
         drumLevel.store ((float) xml->getDoubleAttribute ("drumLevel", 0.8));

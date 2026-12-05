@@ -141,7 +141,7 @@ int main()
         head.playing = true;
         for (int blk = 0; blk < 20; ++blk) { juce::MidiBuffer mb; q.processBlock (buf, mb); head.ppq += 512 / 24000.0; pk3 = std::max (pk3, buf.getMagnitude (0, 512)); }
         std::cout << "Транспорт: играет " << pk1 << ", пауза " << pk2 << " (флаг " << paused << "), снова " << pk3 << "\n";
-        if (pk1 < 0.01f || pk2 > 1e-4f || ! paused || pk3 < 0.01f || ! q.isPreviewing()) return 1;
+        if (pk1 < 0.01f || pk2 > 0.01f || ! paused || pk3 < 0.01f || ! q.isPreviewing()) return 1;
     }
 
     juce::MemoryBlock st; p.getStateInformation (st);
@@ -155,7 +155,7 @@ int main()
         juce::File f (shotPath); f.deleteFile();
         juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
     }
-    bool ok = total > 40 && cap.size() == 10 && peakPass > 0.01f && peak > 0.01f && tail < 1e-4f && p2.getCapturedCount() == 10;
+    bool ok = total > 40 && cap.size() == 10 && peakPass > 0.01f && peak > 0.01f && tail < 0.02f && p2.getCapturedCount() == 10;
     std::cout << (ok ? "OK" : "FAIL") << "\n";
     return ok ? 0 : 1;
 }
