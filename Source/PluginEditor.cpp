@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "Analyzer.h"
 #include "Generator.h"
+#include "BinaryData.h"
 
 namespace
 {
@@ -178,7 +179,10 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         tmp.copyFileTo (dest);
         statusLabel.setText (RU ("Сохранено: ") + dest.getFullPathName(), juce::dontSendNotification);
     };
-    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn, &plusBtn, &minusBtn })
+    sendBtn.setButtonText (RU ("В паттерн FL"));
+    sendBtn.setTooltip (RU ("Подготовить вариант для вставки в паттерн через Piano Roll → Tools → Scripting → Melody Helper"));
+    sendBtn.onClick = [this] { sendToFL(); };
+    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn, &sendBtn, &plusBtn, &minusBtn })
     {
         b->setColour (juce::TextButton::buttonColourId, panel);
         b->setColour (juce::TextButton::textColourOffId, textCol);
@@ -251,6 +255,7 @@ void MelodyHelperEditor::resized()
     origBtn.setBounds (row2.removeFromLeft (140).reduced (2));
     stopBtn.setBounds (row2.removeFromLeft (80).reduced (2));
     saveBtn.setBounds (row2.removeFromLeft (130).reduced (2));
+    sendBtn.setBounds (row2.removeFromLeft (130).reduced (2));
 
     r.removeFromTop (6);
     infoLabel.setBounds (r.removeFromTop (22));
@@ -402,6 +407,51 @@ void MelodyHelperEditor::timerCallback()
             infoLabel.setText (RU ("Записано нот: ") + juce::String (n) + RU (". Нажми «Анализ»."), juce::dontSendNotification);
     }
     updateBpmText();
+}
+
+// ---- Перенос в паттерн через скрипт Piano Roll ----
+void MelodyHelperEditor::sendToFL()
+{
+    const bool haveVariant = selected >= 0 && selected < (int) variants.size();
+    if (! haveVariant && melody.empty())
+    {
+        statusLabel.setText (RU ("Сначала выбери вариант"), juce::dontSendNotification);
+        return;
+    }
+    const NoteList& notes = haveVariant ? variants[(size_t) selected].notes : melody;
+    const juce::String title = haveVariant ? variants[(size_t) selected].title : RU ("оригинал");
+
+    auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    auto dataDir = docs.getChildFile ("Melody Helper");
+    dataDir.createDirectory();
+    auto dataFile = dataDir.getChildFile ("to_fl.json");
+
+    juce::Array<juce::var> arr;
+    for (auto& n : notes)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("p", n.pitch);
+        o->setProperty ("s", n.start);
+        o->setProperty ("l", n.length);
+        o->setProperty ("v", (double) n.velocity);
+        arr.add (juce::var (o));
+    }
+    auto* root = new juce::DynamicObject();
+    root->setProperty ("title", title);
+    root->setProperty ("lengthBeats", haveVariant ? variants[(size_t) selected].lengthBeats : analysis.lengthBeats);
+    root->setProperty ("notes", arr);
+    dataFile.replaceWithText (juce::JSON::toString (juce::var (root)), false, false, "\n");
+
+    // ставим/обновляем скрипт в папку скриптов Piano Roll
+    auto scriptDir = docs.getChildFile ("Image-Line/FL Studio/Settings/Piano roll scripts");
+    scriptDir.createDirectory();
+    juce::String script = juce::String::fromUTF8 (BinaryData::MelodyHelper_pyscript_in, BinaryData::MelodyHelper_pyscript_inSize)
+                              .replace ("@DATA_FILE@", dataFile.getFullPathName());
+    const bool ok = scriptDir.getChildFile ("Melody Helper.pyscript").replaceWithText (script, false, false, "\n");
+
+    statusLabel.setText (ok ? RU ("Готово: открой Piano Roll нужного паттерна → Tools → Scripting → Melody Helper")
+                            : RU ("Не удалось записать скрипт в папку FL"),
+                         juce::dontSendNotification);
 }
 
 // ---- MIDI-файлы ----

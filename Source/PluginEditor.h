@@ -45,7 +45,7 @@ private:
     juce::Label barsLabel;
     juce::TextButton plusBtn, minusBtn;
     juce::ToggleButton recordToggle, passToggle;
-    juce::TextButton clearBtn, analyseBtn, shuffleBtn, origBtn, stopBtn, saveBtn;
+    juce::TextButton clearBtn, analyseBtn, shuffleBtn, origBtn, stopBtn, saveBtn, sendBtn;
     juce::ListBox list;
     juce::TextEditor details;
     PianoRollView roll;
@@ -59,6 +59,7 @@ private:
     void analyse();
     double barLength() const;
     void changeBars (int delta);
+    void sendToFL();
     void regenerate();
     void showVariant (int index);
     void playSelected();

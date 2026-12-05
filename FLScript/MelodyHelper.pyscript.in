@@ -1,0 +1,39 @@
+# Melody Helper: вставка выбранного варианта в открытый Piano Roll (паттерн)
+# Файл ставится автоматически плагином. Запуск: Piano Roll -> Tools -> Scripting -> Melody Helper
+import flpianoroll as flp
+import json
+
+DATA_FILE = r"@DATA_FILE@"
+
+
+def _load():
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def createDialog():
+    data = _load()
+    title = data.get("title", "") if data else ""
+    desc = ("Вариант: " + title) if data else "Нет варианта. В плагине выбери вариант и нажми «В паттерн FL»."
+    form = flp.ScriptDialog("Melody Helper", desc)
+    form.addInputCombo("Режим", ["Заменить все ноты паттерна", "Добавить к существующим"], 0)
+    return form
+
+
+def apply(form):
+    data = _load()
+    if not data:
+        return
+    if form.getInputValue("Режим") == 0:
+        flp.score.clear(True)
+    ppq = flp.score.PPQ
+    for n in data.get("notes", []):
+        note = flp.Note()
+        note.number = int(n["p"])
+        note.time = int(round(float(n["s"]) * ppq))
+        note.length = max(1, int(round(float(n["l"]) * ppq)))
+        note.velocity = max(0.0, min(1.0, float(n["v"])))
+        flp.score.addNote(note)

@@ -27,6 +27,9 @@ juce_add_plugin(MelodyHelper
     VST3_CATEGORIES Instrument Tools
     FORMATS VST3)
 
+juce_add_binary_data(MelodyHelperData SOURCES FLScript/MelodyHelper.pyscript.in)
+target_link_libraries(MelodyHelper PRIVATE MelodyHelperData)
+
 target_sources(MelodyHelper PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
@@ -52,5 +55,5 @@ if(MH_TESTS)
     juce_add_console_app(MelodyHelperTests PRODUCT_NAME "MelodyHelperTests")
     target_sources(MelodyHelperTests PRIVATE Tests/test_main.cpp Source/PluginProcessor.cpp Source/Analyzer.cpp Source/Generator.cpp Source/PluginEditor.cpp)
     target_compile_definitions(MelodyHelperTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="Melody Helper")
-    target_link_libraries(MelodyHelperTests PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_recommended_config_flags)
+    target_link_libraries(MelodyHelperTests PRIVATE MelodyHelperData juce::juce_audio_utils juce::juce_audio_processors juce::juce_recommended_config_flags)
 endif()
