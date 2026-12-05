@@ -8,6 +8,7 @@ class PianoRollView : public juce::Component
 {
 public:
     void setNotes (const NoteList& n, double len) { notes = n; length = len; repaint(); }
+    void setBarLength (double b) { barLen = b; repaint(); }
     std::function<juce::File()> makeMidiFile;
     void paint (juce::Graphics&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -16,6 +17,7 @@ public:
 private:
     NoteList notes;
     double length = 4.0;
+    double barLen = 4.0;
     bool dragging = false;
 };
 
@@ -39,7 +41,9 @@ private:
     MelodyHelperProcessor& proc;
 
     juce::Label title, infoLabel, bpmLabel, statusLabel;
-    juce::ComboBox sourceBox, genreBox;
+    juce::ComboBox sourceBox, genreBox, meterBox, keyBox, octBox;
+    juce::Label barsLabel;
+    juce::TextButton plusBtn, minusBtn;
     juce::ToggleButton recordToggle, passToggle;
     juce::TextButton clearBtn, analyseBtn, shuffleBtn, origBtn, stopBtn, saveBtn;
     juce::ListBox list;
@@ -53,6 +57,8 @@ private:
     juce::int64 seed = 1;
 
     void analyse();
+    double barLength() const;
+    void changeBars (int delta);
     void regenerate();
     void showVariant (int index);
     void playSelected();

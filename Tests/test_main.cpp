@@ -28,6 +28,28 @@ int main()
         total += (int) vs.size();
     }
 
+    // размеры и длина: все варианты ровно заданной длины
+    for (double bar : { 3.0, 1.5, 3.5, 6.0 })
+        for (int bars : { 1, 3, 5 })
+        {
+            auto m2 = norm; Analyzer::fitLength (m2, bars * bar, bar, false);
+            auto a2 = Analyzer::analyse (m2, bar, bars);
+            a2.octaveLimit = 1; a2.center = Analyzer::medianPitch (m2);
+            for (int g = 0; g < 6; ++g)
+                for (auto& v : Generator::makeVariants (m2, a2, g, 99 + g))
+                {
+                    if (std::abs (v.lengthBeats - bars * bar) > 1e-6) { std::cout << "ДЛИНА " << v.title << "\n"; return 1; }
+                    for (auto& n : v.notes)
+                        if (n.start + n.length > v.lengthBeats + 1e-6 || std::abs (n.pitch - a2.center) > 6)
+                        { std::cout << "ВЫХОД ЗА ГРАНИЦЫ " << v.title << " " << n.pitch << "\n"; return 1; }
+                }
+        }
+    // транспонирование A минор -> B мажор
+    auto t = Analyzer::transposeToKey (norm, 9, true, 11, false);
+    auto at = Analyzer::analyse (t, 4);
+    std::cout << "Перенос: " << Analyzer::keyName (at) << " (ждём B мажор)\n";
+    if (at.keyRoot != 11 || at.minor) return 1;
+
     // процессор: захват нот без хоста + прослушивание
     MelodyHelperProcessor p;
     p.setRateAndBufferSizeDetails (48000, 512);

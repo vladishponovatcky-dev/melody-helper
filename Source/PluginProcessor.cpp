@@ -233,6 +233,10 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("genre", genre.load());
     xml.setAttribute ("source", source.load());
     xml.setAttribute ("passThrough", passThrough.load());
+    xml.setAttribute ("meter", meterIndex.load());
+    xml.setAttribute ("bars", bars.load());
+    xml.setAttribute ("key", keyChoice.load());
+    xml.setAttribute ("octaves", octaves.load());
     for (auto& n : getCapturedNotes())
     {
         auto* e = xml.createNewChildElement ("n");
@@ -251,6 +255,10 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         genre.store (xml->getIntAttribute ("genre", 0));
         source.store (xml->getIntAttribute ("source", 0));
         passThrough.store (xml->getBoolAttribute ("passThrough", true));
+        meterIndex.store (xml->getIntAttribute ("meter", 2));
+        bars.store (xml->getIntAttribute ("bars", 0));
+        keyChoice.store (xml->getIntAttribute ("key", 0));
+        octaves.store (xml->getIntAttribute ("octaves", 0));
         NoteList notes;
         for (auto* e : xml->getChildWithTagNameIterator ("n"))
             notes.push_back ({ e->getIntAttribute ("p"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l"),

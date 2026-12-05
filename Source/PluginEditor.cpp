@@ -7,6 +7,10 @@ namespace
 const juce::Colour bg (0xff1e2127), panel (0xff2a2e36), accent (0xffff8a3d), textCol (0xffe6e6e6), dim (0xff9aa0aa);
 const juce::Colour kindRemove (0xffe05a5a), kindAdd (0xff5ac46a), kindMove (0xff5a9be0);
 
+struct Meter { int num, den; };
+const Meter meters[] = { {2,4},{3,4},{4,4},{5,4},{6,4},{7,4},{3,8},{5,8},{6,8},{7,8},{9,8},{12,8} };
+constexpr int numMeters = (int) (sizeof (meters) / sizeof (meters[0]));
+
 juce::Colour kindColour (const juce::String& k)
 {
     if (k == RU ("Убрать")) return kindRemove;
@@ -35,7 +39,10 @@ void PianoRollView::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::white.withAlpha (0.06f));
     for (int b = 0; b <= (int) length; ++b)
-        g.fillRect (r.getX() + b * beatW, r.getY(), (b % 4 == 0) ? 1.5f : 0.5f, r.getHeight());
+        g.fillRect (r.getX() + b * beatW, r.getY(), 0.5f, r.getHeight());
+    g.setColour (juce::Colours::white.withAlpha (0.22f));
+    for (double b = 0; b <= length + 0.001; b += juce::jmax (0.5, barLen))
+        g.fillRect (r.getX() + (float) b * beatW, r.getY(), 1.5f, r.getHeight());
 
     for (auto& n : notes)
     {
@@ -88,6 +95,39 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     genreBox.onChange = [this] { proc.genre.store (genreBox.getSelectedItemIndex()); regenerate(); };
     addAndMakeVisible (genreBox);
 
+    for (int i = 0; i < numMeters; ++i)
+        meterBox.addItem (RU ("Размер ") + juce::String (meters[i].num) + "/" + juce::String (meters[i].den), i + 1);
+    meterBox.setSelectedItemIndex (juce::jlimit (0, numMeters - 1, proc.meterIndex.load()), juce::dontSendNotification);
+    meterBox.onChange = [this] { proc.meterIndex.store (meterBox.getSelectedItemIndex()); analyse(); };
+    addAndMakeVisible (meterBox);
+
+    static const char* keys[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    keyBox.addItem (RU ("Тональность: как в мелодии"), 1);
+    for (int i = 0; i < 12; ++i) keyBox.addItem (juce::String (keys[i]) + RU (" мажор"), 2 + i);
+    for (int i = 0; i < 12; ++i) keyBox.addItem (juce::String (keys[i]) + RU (" минор"), 14 + i);
+    keyBox.setSelectedId (1 + proc.keyChoice.load(), juce::dontSendNotification);
+    keyBox.onChange = [this] { proc.keyChoice.store (keyBox.getSelectedId() - 1); analyse(); };
+    addAndMakeVisible (keyBox);
+
+    octBox.addItem (RU ("Октавы: без ограничений"), 1);
+    octBox.addItem (RU ("В пределах 1 октавы"), 2);
+    octBox.addItem (RU ("В пределах 2 октав"), 3);
+    octBox.addItem (RU ("В пределах 3 октав"), 4);
+    octBox.setSelectedId (1 + proc.octaves.load(), juce::dontSendNotification);
+    octBox.onChange = [this] { proc.octaves.store (octBox.getSelectedId() - 1); analyse(); };
+    addAndMakeVisible (octBox);
+
+    plusBtn.setButtonText ("+");
+    plusBtn.setTooltip (RU ("Добавить такт"));
+    plusBtn.onClick = [this] { changeBars (1); };
+    minusBtn.setButtonText (RU ("−"));
+    minusBtn.setTooltip (RU ("Убрать такт"));
+    minusBtn.onClick = [this] { changeBars (-1); };
+    barsLabel.setJustificationType (juce::Justification::centred);
+    barsLabel.setFont (juce::FontOptions (12.0f));
+    barsLabel.setColour (juce::Label::textColourId, dim);
+    addAndMakeVisible (barsLabel);
+
     recordToggle.setButtonText (RU ("Запись нот"));
     recordToggle.setToggleState (proc.recording.load(), juce::dontSendNotification);
     recordToggle.onClick = [this] { proc.recording.store (recordToggle.getToggleState()); };
@@ -107,6 +147,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         proc.stopPreview();
         proc.clearCaptured();
         melody.clear(); variants.clear(); analysis = {}; selected = -1;
+        proc.bars.store (0);
         list.updateContent(); roll.setNotes ({}, 4.0); details.clear();
         infoLabel.setText (RU ("Очищено. Запусти воспроизведение в FL — ноты дорожки запишутся."), juce::dontSendNotification);
         updateBpmText();
@@ -137,7 +178,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         tmp.copyFileTo (dest);
         statusLabel.setText (RU ("Сохранено: ") + dest.getFullPathName(), juce::dontSendNotification);
     };
-    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn })
+    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn, &plusBtn, &minusBtn })
     {
         b->setColour (juce::TextButton::buttonColourId, panel);
         b->setColour (juce::TextButton::textColourOffId, textCol);
@@ -171,8 +212,8 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
                        juce::dontSendNotification);
     updateBpmText();
     setResizable (true, true);
-    setResizeLimits (720, 460, 1400, 1000);
-    setSize (860, 540);
+    setResizeLimits (760, 500, 1400, 1000);
+    setSize (900, 580);
     startTimerHz (5);
 
     if (proc.getCapturedCount() > 0) analyse();
@@ -196,12 +237,16 @@ void MelodyHelperEditor::resized()
     recordToggle.setBounds (top.removeFromLeft (115));
     passToggle.setBounds (top.removeFromLeft (125));
 
-    r.removeFromTop (6);
+    r.removeFromTop (4);
+    auto row1 = r.removeFromTop (30);
+    meterBox.setBounds (row1.removeFromLeft (150).reduced (2));
+    keyBox.setBounds (row1.removeFromLeft (230).reduced (2));
+    octBox.setBounds (row1.removeFromLeft (210).reduced (2));
+
+    r.removeFromTop (4);
     auto row2 = r.removeFromTop (30);
     for (auto* b : { &analyseBtn, &shuffleBtn, &clearBtn })
-    {
         b->setBounds (row2.removeFromLeft (110).reduced (2));
-    }
     row2.removeFromLeft (20);
     origBtn.setBounds (row2.removeFromLeft (140).reduced (2));
     stopBtn.setBounds (row2.removeFromLeft (80).reduced (2));
@@ -215,22 +260,76 @@ void MelodyHelperEditor::resized()
 
     list.setBounds (r.removeFromLeft (260));
     r.removeFromLeft (10);
-    roll.setBounds (r.removeFromTop (r.getHeight() / 2));
+    auto rollArea = r.removeFromTop (r.getHeight() / 2);
+    auto side = rollArea.removeFromRight (44);
+    rollArea.removeFromRight (4);
+    roll.setBounds (rollArea);
+    plusBtn.setBounds (side.removeFromTop (30));
+    side.removeFromTop (4);
+    minusBtn.setBounds (side.removeFromTop (30));
+    barsLabel.setBounds (side.removeFromTop (36));
     r.removeFromTop (8);
     details.setBounds (r);
+}
+
+double MelodyHelperEditor::barLength() const
+{
+    const auto m = meters[juce::jlimit (0, numMeters - 1, proc.meterIndex.load())];
+    return m.num * 4.0 / m.den;
+}
+
+void MelodyHelperEditor::changeBars (int delta)
+{
+    if (! analysis.valid) return;
+    proc.bars.store (juce::jlimit (1, 32, analysis.bars + delta));
+    analyse();
 }
 
 void MelodyHelperEditor::analyse()
 {
     proc.stopPreview();
-    melody = Analyzer::normalise (proc.getCapturedNotes(), proc.getBeatsPerBar());
-    analysis = Analyzer::analyse (melody, proc.getBeatsPerBar());
-    if (! analysis.valid)
+    const double bar = barLength();
+    roll.setBarLength (bar);
+    NoteList raw = Analyzer::normalise (proc.getCapturedNotes(), bar);
+    const Analysis detected = Analyzer::analyse (raw, bar);
+    if (! detected.valid)
     {
+        melody.clear(); variants.clear(); list.updateContent();
         infoLabel.setText (RU ("Нот пока нет. Запусти воспроизведение в FL или перетащи .mid файл в окно."), juce::dontSendNotification);
         return;
     }
-    infoLabel.setText (analysis.summary, juce::dontSendNotification);
+
+    if (proc.bars.load() <= 0) proc.bars.store (juce::jlimit (1, 32, detected.bars));
+    const int bars = proc.bars.load();
+
+    melody = raw;
+    Analyzer::fitLength (melody, bars * bar, bar, false);
+
+    // тональность: только если выбрана вручную
+    const int k = proc.keyChoice.load();
+    int root = detected.keyRoot;
+    bool minor = detected.minor;
+    if (k > 0)
+    {
+        root = (k - 1) % 12;
+        minor = k > 12;
+        melody = Analyzer::transposeToKey (melody, detected.keyRoot, detected.minor, root, minor);
+    }
+
+    const int center = Analyzer::medianPitch (melody);
+    Analyzer::foldOctaves (melody, proc.octaves.load(), center);
+
+    analysis = Analyzer::analyse (melody, bar, bars);
+    if (! analysis.valid) analysis = detected;
+    Analyzer::setKey (analysis, root, minor);
+    analysis.manualKey = k > 0;
+    analysis.octaveLimit = proc.octaves.load();
+    analysis.center = center;
+
+    juce::String keyText = RU ("Тональность: ") + Analyzer::keyName (analysis);
+    if (k > 0) keyText << RU (" (было ") << Analyzer::keyName (detected) << ")";
+    infoLabel.setText (keyText + analysis.summary, juce::dontSendNotification);
+    barsLabel.setText (juce::String (bars) + RU ("\nтакт."), juce::dontSendNotification);
     roll.setNotes (melody, analysis.lengthBeats);
     regenerate();
 }
@@ -261,7 +360,7 @@ void MelodyHelperEditor::showVariant (int index)
     auto& v = variants[(size_t) index];
     roll.setNotes (v.notes, v.lengthBeats);
     details.setText (v.kind + ": " + v.title + "\n\n" + v.description + RU ("\n\nОпыт жанра: ") + v.tip
-                     + RU ("\n\nДлина: ") + juce::String (v.lengthBeats / analysis.beatsPerBar, 0) + RU (" такт(ов), нот: ")
+                     + RU ("\n\nДлина: ") + juce::String ((int) std::lround (v.lengthBeats / analysis.beatsPerBar)) + RU (" такт(ов), нот: ")
                      + juce::String ((int) v.notes.size()));
 }
 

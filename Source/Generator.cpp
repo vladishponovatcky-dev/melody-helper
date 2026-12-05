@@ -1,4 +1,5 @@
 #include "Generator.h"
+#include "Analyzer.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -142,7 +143,7 @@ struct Ctx
     juce::Random& r;
     Scale sc;
     double L;   // длина фразы
-    int bpb;    // долей в такте
+    double bpb; // длина такта в четвертях
 };
 
 void tidy (NoteList& notes, double L)
@@ -242,7 +243,7 @@ std::optional<Variant> breathe (Ctx& c)
 {
     if (c.src.size() < 4) return {};
     NoteList out;
-    const double unit = (c.a.bars >= 2) ? 2.0 * c.bpb : (double) c.bpb; // каждые 2 такта
+    const double unit = (c.a.bars >= 2) ? 2.0 * c.bpb : c.bpb; // каждые 2 такта
     for (auto& n : c.src)
     {
         const double pos = std::fmod (n.start, unit);
@@ -301,15 +302,16 @@ std::optional<Variant> genreRhythm (Ctx& c)
     if (pitches.empty()) return {};
     NoteList out;
     size_t pi = 0;
-    const double step = c.bpb / 16.0;
+    const double step = 0.25;
+    const int steps = juce::jmax (1, (int) std::lround (c.bpb * 4.0)); // шестнадцатых в такте
     const juce::String pattern = pick (c.r, c.g.rhythms);
     for (int bar = 0; bar < c.a.bars; ++bar)
     {
-        for (int s = 0; s < 16; ++s)
+        for (int s = 0; s < steps; ++s)
         {
-            if (pattern[s] != 'x') continue;
+            if (pattern[s % 16] != 'x') continue;
             int len = 1;
-            while (s + len < 16 && pattern[s + len] == '-') ++len;
+            while (s + len < steps && pattern[(s + len) % 16] == '-') ++len;
             out.push_back ({ pitches[pi % pitches.size()], bar * c.bpb + s * step, len * step * 0.95, 0.8f });
             ++pi;
         }
@@ -323,9 +325,8 @@ std::optional<Variant> genreRhythm (Ctx& c)
 // Ход: вопрос — ответ
 std::optional<Variant> questionAnswer (Ctx& c)
 {
-    const bool doubleLen = c.a.bars < 2 || (c.a.bars % 2) != 0;
-    const double half = doubleLen ? c.L : c.L / 2.0;
-    const double L = doubleLen ? c.L * 2.0 : c.L;
+    const double half = (c.a.bars >= 2) ? std::floor (c.a.bars / 2.0) * c.bpb : c.L / 2.0;
+    const double L = c.L;
     NoteList q;
     for (auto& n : c.src) if (n.start < half) q.push_back (n);
     if (q.size() < 2) return {};
@@ -348,17 +349,18 @@ std::optional<Variant> questionAnswer (Ctx& c)
 // Ход: секвенция
 std::optional<Variant> sequence (Ctx& c)
 {
-    const double motifLen = (double) c.bpb;
+    const double motifLen = (c.a.bars >= 2) ? c.bpb : c.bpb / 2.0;
     NoteList motif;
     for (auto& n : c.src) if (n.start < motifLen) motif.push_back (n);
     if (motif.size() < 2) return {};
     const int s = c.r.nextBool() ? 1 : -1;
     const int moves[4] = { 0, s, 2 * s, 0 };
+    const int reps = juce::jmax (2, (int) std::lround (c.L / motifLen));
     NoteList out;
-    for (int bar = 0; bar < 4; ++bar)
+    for (int bar = 0; bar < reps; ++bar)
         for (auto n : motif)
         {
-            n.pitch = c.sc.shift (n.pitch, moves[bar]);
+            n.pitch = c.sc.shift (n.pitch, (bar == reps - 1) ? 0 : moves[bar % 4]);
             n.start += bar * motifLen;
             out.push_back (n);
         }
@@ -366,14 +368,14 @@ std::optional<Variant> sequence (Ctx& c)
     return make (s > 0 ? "Секвенция вверх" : "Секвенция вниз", "Ход",
                  s > 0 ? "Первый такт повторяется, каждый раз на ступень выше, в конце возврат и тоника."
                        : "Первый такт повторяется, каждый раз на ступень ниже, в конце возврат и тоника.",
-                 out, 4 * motifLen);
+                 out, c.L);
 }
 
 // Ход: кульминация октавой выше
 std::optional<Variant> climax (Ctx& c)
 {
     NoteList out = c.src;
-    const double from = c.L - (c.a.bars >= 2 ? (double) c.bpb : c.bpb / 2.0);
+    const double from = c.L - (c.a.bars >= 2 ? c.bpb : c.bpb / 2.0);
     const bool up = c.a.highest + 12 <= 96;
     int changed = 0;
     for (auto& n : out)
@@ -393,7 +395,8 @@ std::optional<Variant> syncopate (Ctx& c)
     for (auto& n : out)
     {
         const bool onBeat = std::abs (n.start - std::round (n.start)) < 0.01;
-        const bool barStart = std::fmod (std::round (n.start), (double) c.bpb) < 0.01;
+        const double inBar = std::fmod (n.start, c.bpb);
+        const bool barStart = inBar < 0.01 || inBar > c.bpb - 0.01;
         if (onBeat && ! barStart && n.start > 0.5 && c.r.nextFloat() < 0.7f)
         {
             n.start -= c.g.pushAmount;
@@ -462,7 +465,8 @@ std::optional<Variant> arpeggio (Ctx& c)
 {
     NoteList out;
     const juce::String pat = pick (c.r, c.g.arps);
-    const double step = c.bpb / 16.0;
+    const double step = 0.25;
+    const int steps = juce::jmax (1, (int) std::lround (c.bpb * 4.0));
     for (int bar = 0; bar < c.a.bars; ++bar)
     {
         const MNote* main = nullptr;
@@ -472,12 +476,12 @@ std::optional<Variant> arpeggio (Ctx& c)
         if (main == nullptr) continue;
         // корень аккорда: главная нота как терция или корень (случайно)
         int rootDeg = c.sc.degree (main->pitch) - (c.r.nextBool() ? 0 : 2);
-        for (int s = 0; s < 16; ++s)
+        for (int s = 0; s < steps; ++s)
         {
-            const juce::juce_wchar ch = pat[s];
+            const juce::juce_wchar ch = pat[s % 16];
             if (ch < '0' || ch > '9') continue;
             int len = 1;
-            while (s + len < 16 && pat[s + len] == '.') ++len;
+            while (s + len < steps && pat[(s + len) % 16] == '.') ++len;
             out.push_back ({ c.sc.pitch (rootDeg + (int) (ch - '0')), bar * c.bpb + s * step,
                              std::min (len, 4) * step * 0.9, 0.75f });
         }
@@ -542,7 +546,12 @@ std::vector<Variant> makeVariants (const NoteList& melody, const Analysis& a, in
         if (auto v = f (c))
         {
             v->tip = pick (r, g.tips);
-            out.push_back (std::move (*v));
+            // единая длина и диапазон для всех вариантов
+            Analyzer::fitLength (v->notes, c.L, c.bpb, true);
+            Analyzer::foldOctaves (v->notes, a.octaveLimit, a.center);
+            tidy (v->notes, c.L);
+            v->lengthBeats = c.L;
+            if (! v->notes.empty()) out.push_back (std::move (*v));
         }
 
     // перемешиваем порядок

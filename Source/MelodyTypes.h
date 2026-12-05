@@ -23,7 +23,10 @@ struct Analysis
     int lowest = 60, highest = 72;
     double lengthBeats = 4.0; // длина фразы, кратна такту
     int bars = 1;
-    int beatsPerBar = 4;
+    double beatsPerBar = 4.0; // длина такта в четвертях (6/8 = 3.0)
+    int octaveLimit = 0;      // 0 = без ограничения
+    int center = 66;          // центр диапазона для ограничения октав
+    bool manualKey = false;
     double density = 1.0;     // нот на долю
     double avgLength = 0.5;
     double syncopation = 0.0; // доля нот не на сильных позициях

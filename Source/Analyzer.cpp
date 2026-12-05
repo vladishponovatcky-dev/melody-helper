@@ -11,7 +11,7 @@ juce::String noteName (int pitch)
 
 namespace Analyzer
 {
-NoteList normalise (const NoteList& raw, int beatsPerBar)
+NoteList normalise (const NoteList& raw, double beatsPerBar)
 {
     if (raw.empty()) return {};
 
@@ -31,7 +31,7 @@ NoteList normalise (const NoteList& raw, int beatsPerBar)
     for (auto& n : out) n.start -= offset;
 
     // не больше 16 тактов
-    const double maxLen = 16.0 * beatsPerBar;
+    const double maxLen = 32.0 * beatsPerBar;
     out.erase (std::remove_if (out.begin(), out.end(), [maxLen] (const MNote& n) { return n.start >= maxLen; }), out.end());
     for (auto& n : out) n.length = std::min (n.length, maxLen - n.start);
     return out;
@@ -52,7 +52,7 @@ static double corr (const double* a, const double* b)
     return (da > 0 && db > 0) ? num / std::sqrt (da * db) : 0.0;
 }
 
-Analysis analyse (const NoteList& notes, int beatsPerBar)
+Analysis analyse (const NoteList& notes, double beatsPerBar, int forcedBars)
 {
     Analysis a;
     a.beatsPerBar = beatsPerBar;
@@ -86,7 +86,7 @@ Analysis analyse (const NoteList& notes, int beatsPerBar)
         if (cMaj > best) { best = cMaj; a.keyRoot = root; a.minor = false; }
         if (cMin > best) { best = cMin; a.keyRoot = root; a.minor = true; }
     }
-    a.scale = a.minor ? std::vector<int> { 0, 2, 3, 5, 7, 8, 10 } : std::vector<int> { 0, 2, 4, 5, 7, 9, 11 };
+    setKey (a, a.keyRoot, a.minor);
 
     double end = 0, lenSum = 0;
     int offBeat = 0;
@@ -107,18 +107,82 @@ Analysis analyse (const NoteList& notes, int beatsPerBar)
         if (frac > 0.05 && frac < 0.95) ++weak;
     }
 
-    a.bars = std::max (1, (int) std::ceil (end / beatsPerBar - 0.02));
+    a.bars = forcedBars > 0 ? forcedBars : std::max (1, (int) std::ceil (end / beatsPerBar - 0.02));
     a.lengthBeats = a.bars * beatsPerBar;
     a.density = notes.size() / a.lengthBeats;
     a.avgLength = lenSum / notes.size();
     a.syncopation = (double) (weak + offBeat) / (2.0 * notes.size());
     a.valid = true;
 
-    a.summary = RU ("Тональность: ") + keyName (a)
-              + RU (" · тактов: ") + juce::String (a.bars)
+    a.summary = RU (" · тактов: ") + juce::String (a.bars)
               + RU (" · нот: ") + juce::String ((int) notes.size())
               + RU (" · диапазон ") + noteName (a.lowest) + "–" + noteName (a.highest);
     return a;
+}
+
+void setKey (Analysis& a, int root, bool minor)
+{
+    a.keyRoot = ((root % 12) + 12) % 12;
+    a.minor = minor;
+    a.scale = minor ? std::vector<int> { 0, 2, 3, 5, 7, 8, 10 } : std::vector<int> { 0, 2, 4, 5, 7, 9, 11 };
+}
+
+NoteList transposeToKey (const NoteList& notes, int srcRoot, bool srcMinor, int dstRoot, bool dstMinor)
+{
+    static const int maj[7] = { 0, 2, 4, 5, 7, 9, 11 }, mnr[7] = { 0, 2, 3, 5, 7, 8, 10 };
+    const int* ss = srcMinor ? mnr : maj;
+    const int* ds = dstMinor ? mnr : maj;
+    int shift = ((dstRoot - srcRoot) % 12 + 12) % 12;
+    if (shift > 6) shift -= 12; // ближайшее направление
+    NoteList out = notes;
+    for (auto& n : out)
+    {
+        const int rel = n.pitch - srcRoot;
+        const int oct = (rel >= 0) ? rel / 12 : -((-rel + 11) / 12);
+        const int pc = rel - oct * 12;
+        // ближайшая ступень снизу + хроматический остаток
+        int idx = 0;
+        for (int i = 0; i < 7; ++i) if (ss[i] <= pc) idx = i;
+        const int chrom = pc - ss[idx];
+        n.pitch = juce::jlimit (0, 127, srcRoot + shift + oct * 12 + ds[idx] + chrom);
+    }
+    return out;
+}
+
+int medianPitch (const NoteList& notes)
+{
+    if (notes.empty()) return 66;
+    std::vector<int> p;
+    for (auto& n : notes) p.push_back (n.pitch);
+    std::sort (p.begin(), p.end());
+    return p[p.size() / 2];
+}
+
+void foldOctaves (NoteList& notes, int octaves, int center)
+{
+    if (octaves <= 0) return;
+    const int lo = center - 6 * octaves, hi = center + 6 * octaves;
+    for (auto& n : notes)
+    {
+        while (n.pitch > hi) n.pitch -= 12;
+        while (n.pitch < lo) n.pitch += 12;
+    }
+}
+
+void fitLength (NoteList& notes, double L, double barLen, bool tile)
+{
+    if (notes.empty()) return;
+    double end = 0;
+    for (auto& n : notes) end = std::max (end, n.start + n.length);
+    if (tile && end <= L * 0.5 + 0.01)
+    {
+        const double period = std::max (barLen, std::ceil (end / barLen - 0.02) * barLen);
+        const NoteList base = notes;
+        for (double off = period; off < L - 0.001; off += period)
+            for (auto n : base) { n.start += off; notes.push_back (n); }
+    }
+    notes.erase (std::remove_if (notes.begin(), notes.end(), [L] (const MNote& n) { return n.start >= L - 0.001; }), notes.end());
+    for (auto& n : notes) n.length = std::min (n.length, L - n.start);
 }
 
 juce::String keyName (const Analysis& a)

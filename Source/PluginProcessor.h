@@ -73,6 +73,10 @@ public:
     std::atomic<bool> passThrough { true };   // озвучивать ноты дорожки встроенным синтом
     std::atomic<int> genre { 0 };
     std::atomic<int> source { 0 };           // 0 MIDI, 1 аудио, 2 проект
+    std::atomic<int> meterIndex { 2 };       // индекс в списке размеров (4/4)
+    std::atomic<int> bars { 0 };             // 0 = как у записанной мелодии
+    std::atomic<int> keyChoice { 0 };        // 0 = как в мелодии, 1..12 мажор C..B, 13..24 минор C..B
+    std::atomic<int> octaves { 0 };          // 0 = без ограничения
 
 private:
     juce::Synthesiser synth;
