@@ -1,8 +1,10 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <array>
 #include "MelodyTypes.h"
+#include "Chords.h"
 
 // Простой встроенный синт для прослушивания (мягкий саw+sine с огибающей)
 struct SimpleSound : juce::SynthesiserSound
@@ -62,21 +64,28 @@ public:
     void clearCaptured();
     int getCapturedCount() const { return capturedCount.load(); }
 
-    void startPreview (const NoteList& notes, double lengthBeats);
+    void startPreview (const NoteList& notes, double lengthBeats, bool keepPosition = false);
+    // прослушивание аккорда по нажатию (из окна)
+    void auditionNotes (const std::vector<int>& pitches, bool on);
+    ChordList getChords();
+    void setChords (const ChordList&);
     void stopPreview();
     bool isPreviewing() const { return previewOn.load(); }
 
     double getHostBpm() const { return hostBpm.load(); }
-    int getBeatsPerBar() const { return beatsPerBar.load(); }
+    int getHostMeterNum() const { return hostNum.load(); }
+    int getHostMeterDen() const { return hostDen.load(); }
 
     std::atomic<bool> recording { true };
     std::atomic<bool> passThrough { true };   // озвучивать ноты дорожки встроенным синтом
     std::atomic<int> genre { 0 };
     std::atomic<int> source { 0 };           // 0 MIDI, 1 аудио, 2 проект
-    std::atomic<int> meterIndex { 2 };       // индекс в списке размеров (4/4)
+    std::atomic<int> meterIndex { -1 };      // -1 = как в проекте, иначе индекс в списке размеров
     std::atomic<int> bars { 0 };             // 0 = как у записанной мелодии
     std::atomic<int> keyChoice { 0 };        // 0 = как в мелодии, 1..12 мажор C..B, 13..24 минор C..B
     std::atomic<int> octaves { 0 };          // 0 = без ограничения
+    std::atomic<bool> chordsInPreview { true };
+    std::atomic<float> adventurous { 0.3f };
 
 private:
     juce::Synthesiser synth;
@@ -98,7 +107,11 @@ private:
     std::array<bool, 128> previewSounding {};
 
     std::atomic<double> hostBpm { 0.0 };
-    std::atomic<int> beatsPerBar { 4 };
+    std::atomic<int> hostNum { 4 }, hostDen { 4 };
+    std::atomic<bool> previewStopNotes { false };
+    juce::MidiMessageCollector uiMidi;
+    juce::SpinLock chordLock;
+    ChordList chords;
 
     void renderPreview (juce::MidiBuffer& out, int numSamples, double bpm, bool hostPlaying, double hostPpq);
     void stopAllPreviewNotes (juce::MidiBuffer& out, int sample);

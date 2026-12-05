@@ -1,6 +1,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/Analyzer.h"
 #include "../Source/Generator.h"
+#include "../Source/Chords.h"
 #include <iostream>
 
 int main()
@@ -49,6 +50,26 @@ int main()
     auto at = Analyzer::analyse (t, 4);
     std::cout << "Перенос: " << Analyzer::keyName (at) << " (ждём B мажор)\n";
     if (at.keyRoot != 11 || at.minor) return 1;
+
+    // аккорды
+    {
+        NoteList m4 = norm;
+        for (auto n : norm) { n.start += 8; m4.push_back (n); }
+        auto a4 = Analyzer::analyse (m4, 4);
+        for (double adv : { 0.0, 1.0 })
+        {
+            auto ch = Chords::generate (m4, a4, adv, 5);
+            double tot = 0; std::cout << "Аккорды (смелость " << adv << "): ";
+            for (auto& c : ch) { tot += c.length; std::cout << Chords::name (c, a4.keyRoot, a4.minor) << "(" << Chords::roman (c, a4.keyRoot, a4.minor) << ") "; }
+            std::cout << "\n";
+            if (ch.size() != 4 || std::abs (tot - 16) > 1e-6) return 1;
+        }
+        Chord c7 { 4, 1, 0, 4 };
+        std::cout << "V7 в A миноре: " << Chords::name (c7, 9, true) << "; V7 в C мажоре: " << Chords::name (c7, 0, false) << "\n";
+        std::cout << "Жанров: " << Generator::genreNames().size() << "\n";
+        if (Generator::genreNames().size() != 30) return 1;
+        for (int g = 0; g < 30; ++g) if (Generator::makeVariants (norm, a, g, 3).size() < 15) { std::cout << "мало вариантов " << g << "\n"; return 1; }
+    }
 
     // процессор: захват нот без хоста + прослушивание
     MelodyHelperProcessor p;

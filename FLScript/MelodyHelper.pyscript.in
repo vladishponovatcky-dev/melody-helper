@@ -19,6 +19,7 @@ def createDialog():
     title = data.get("title", "") if data else ""
     desc = ("Вариант: " + title) if data else "Нет варианта. В плагине выбери вариант и нажми «В паттерн FL»."
     form = flp.ScriptDialog("Melody Helper", desc)
+    form.addInputCombo("Что вставить", ["Мелодия + аккорды", "Только мелодия", "Только аккорды"], 0)
     form.addInputCombo("Режим", ["Заменить все ноты паттерна", "Добавить к существующим"], 0)
     return form
 
@@ -30,7 +31,13 @@ def apply(form):
     if form.getInputValue("Режим") == 0:
         flp.score.clear(True)
     ppq = flp.score.PPQ
-    for n in data.get("notes", []):
+    what = form.getInputValue("Что вставить")
+    notes = []
+    if what in (0, 1):
+        notes += data.get("notes", [])
+    if what in (0, 2):
+        notes += data.get("chords", [])
+    for n in notes:
         note = flp.Note()
         note.number = int(n["p"])
         note.time = int(round(float(n["s"]) * ppq))

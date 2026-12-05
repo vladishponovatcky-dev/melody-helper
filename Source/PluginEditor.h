@@ -2,6 +2,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
+#include "ChordLane.h"
+#include "Theme.h"
 
 // Мини piano roll: показывает ноты, из него можно перетащить вариант в FL как .mid
 class PianoRollView : public juce::Component
@@ -39,6 +41,7 @@ public:
 
 private:
     MelodyHelperProcessor& proc;
+    Theme::LookAndFeel lnf;
 
     juce::Label title, infoLabel, bpmLabel, statusLabel;
     juce::ComboBox sourceBox, genreBox, meterBox, keyBox, octBox;
@@ -49,14 +52,28 @@ private:
     juce::ListBox list;
     juce::TextEditor details;
     PianoRollView roll;
+    ChordLane chordLane;
+    juce::TextButton chordGenBtn;
+    juce::ToggleButton chordsToggle;
+    juce::Slider advSlider;
+    juce::Label chordsTitle, advLeft, advRight;
+    juce::TooltipWindow tooltips { this, 600 };
 
     NoteList melody;
     Analysis analysis;
     std::vector<Variant> variants;
     int selected = -1;
     juce::int64 seed = 1;
+    ChordList chords;
+    int playing = -2;       // -2 тишина, -1 оригинал, >=0 вариант
+    int lastHostNum = 4, lastHostDen = 4;
+    int chordKeyRoot = -1; bool chordKeyMinor = false; double chordLen = 0;
 
     void analyse();
+    void generateChords();
+    void chordsChanged();
+    void restartPreview (bool keepPosition);
+    NoteList withChords (const NoteList& n) const;
     double barLength() const;
     void changeBars (int delta);
     void sendToFL();

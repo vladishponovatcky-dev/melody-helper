@@ -39,7 +39,7 @@ void SimpleVoice::renderNextBlock (juce::AudioBuffer<float>& out, int start, int
 MelodyHelperProcessor::MelodyHelperProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
-    for (int i = 0; i < 12; ++i) synth.addVoice (new SimpleVoice());
+    for (int i = 0; i < 20; ++i) synth.addVoice (new SimpleVoice());
     synth.addSound (new SimpleSound());
     pendingStart.fill (-1.0);
     captured.reserve (4096);
@@ -55,6 +55,7 @@ bool MelodyHelperProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 void MelodyHelperProcessor::prepareToPlay (double sampleRate, int)
 {
     synth.setCurrentPlaybackSampleRate (sampleRate);
+    uiMidi.reset (sampleRate);
 }
 
 void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -70,7 +71,11 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         {
             if (auto b = pos->getBpm()) { bpm = *b; hostBpm.store (*b); }
             if (auto p = pos->getPpqPosition()) { ppq = *p; havePpq = true; }
-            if (auto ts = pos->getTimeSignature()) beatsPerBar.store (juce::jmax (1, ts->numerator * 4 / juce::jmax (1, ts->denominator)));
+            if (auto ts = pos->getTimeSignature())
+            {
+                hostNum.store (juce::jmax (1, ts->numerator));
+                hostDen.store (juce::jmax (1, ts->denominator));
+            }
             playing = pos->getIsPlaying();
         }
     bpm = juce::jlimit (20.0, 400.0, bpm);
@@ -117,6 +122,9 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     if (! hostClock) internalBeat += numSamples / samplesPerBeat;
 
+    if (previewStopNotes.exchange (false))
+        stopAllPreviewNotes (synthMidi, 0);
+
     if (previewReset.exchange (false))
     {
         stopAllPreviewNotes (synthMidi, 0);
@@ -127,6 +135,13 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     if (preview)
         renderPreview (synthMidi, numSamples, bpm, hostClock, ppq);
+
+    // ноты от окна (прослушивание аккорда)
+    {
+        juce::MidiBuffer ui;
+        uiMidi.removeNextBlockOfMessages (ui, numSamples);
+        synthMidi.addEvents (ui, 0, numSamples, 0);
+    }
 
     buffer.clear();
     synth.renderNextBlock (buffer, synthMidi, 0, numSamples);
@@ -209,15 +224,39 @@ void MelodyHelperProcessor::clearCaptured()
     capturedCount.store (0);
 }
 
-void MelodyHelperProcessor::startPreview (const NoteList& notes, double lengthBeats)
+void MelodyHelperProcessor::startPreview (const NoteList& notes, double lengthBeats, bool keepPosition)
 {
     {
         const juce::SpinLock::ScopedLockType sl (previewLock);
         previewNotes.assign (notes.begin(), notes.begin() + (long) juce::jmin<size_t> (notes.size(), 4000));
         previewLen = lengthBeats;
     }
-    previewReset.store (true);
+    if (keepPosition && previewOn.load()) previewStopNotes.store (true);
+    else previewReset.store (true);
     previewOn.store (true);
+}
+
+void MelodyHelperProcessor::auditionNotes (const std::vector<int>& pitches, bool on)
+{
+    const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    for (int p : pitches)
+    {
+        auto m = on ? juce::MidiMessage::noteOn (2, p, 0.6f) : juce::MidiMessage::noteOff (2, p);
+        m.setTimeStamp (t);
+        uiMidi.addMessageToQueue (m);
+    }
+}
+
+ChordList MelodyHelperProcessor::getChords()
+{
+    const juce::SpinLock::ScopedLockType sl (chordLock);
+    return chords;
+}
+
+void MelodyHelperProcessor::setChords (const ChordList& c)
+{
+    const juce::SpinLock::ScopedLockType sl (chordLock);
+    chords = c;
 }
 
 void MelodyHelperProcessor::stopPreview()
@@ -237,6 +276,16 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("bars", bars.load());
     xml.setAttribute ("key", keyChoice.load());
     xml.setAttribute ("octaves", octaves.load());
+    xml.setAttribute ("chordsInPreview", chordsInPreview.load());
+    xml.setAttribute ("adventurous", (double) adventurous.load());
+    for (auto& c : getChords())
+    {
+        auto* e = xml.createNewChildElement ("chord");
+        e->setAttribute ("d", c.degree);
+        e->setAttribute ("t", c.type);
+        e->setAttribute ("s", c.start);
+        e->setAttribute ("l", c.length);
+    }
     for (auto& n : getCapturedNotes())
     {
         auto* e = xml.createNewChildElement ("n");
@@ -255,10 +304,16 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         genre.store (xml->getIntAttribute ("genre", 0));
         source.store (xml->getIntAttribute ("source", 0));
         passThrough.store (xml->getBoolAttribute ("passThrough", true));
-        meterIndex.store (xml->getIntAttribute ("meter", 2));
+        meterIndex.store (xml->getIntAttribute ("meter", -1));
         bars.store (xml->getIntAttribute ("bars", 0));
         keyChoice.store (xml->getIntAttribute ("key", 0));
         octaves.store (xml->getIntAttribute ("octaves", 0));
+        chordsInPreview.store (xml->getBoolAttribute ("chordsInPreview", true));
+        adventurous.store ((float) xml->getDoubleAttribute ("adventurous", 0.3));
+        ChordList cl;
+        for (auto* e : xml->getChildWithTagNameIterator ("chord"))
+            cl.push_back ({ e->getIntAttribute ("d"), e->getIntAttribute ("t"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l") });
+        setChords (cl);
         NoteList notes;
         for (auto* e : xml->getChildWithTagNameIterator ("n"))
             notes.push_back ({ e->getIntAttribute ("p"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l"),

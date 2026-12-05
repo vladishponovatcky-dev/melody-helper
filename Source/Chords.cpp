@@ -1,0 +1,168 @@
+#include "Chords.h"
+#include <cmath>
+#include <algorithm>
+
+namespace
+{
+const int majSteps[7] = { 0, 2, 4, 5, 7, 9, 11 };
+const int minSteps[7] = { 0, 2, 3, 5, 7, 8, 10 };
+const char* noteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+
+int degPitch (int D, int root, bool minor)
+{
+    const int* st = minor ? minSteps : majSteps;
+    const int oct = D >= 0 ? D / 7 : -((-D + 6) / 7);
+    return root + 12 * oct + st[D - oct * 7];
+}
+
+std::vector<int> degreesFor (const Chord& c)
+{
+    const int d = c.degree;
+    switch (c.type)
+    {
+        case 1:  return { d, d + 2, d + 4, d + 6 };
+        case 2:  return { d, d + 1, d + 4 };
+        case 3:  return { d, d + 3, d + 4 };
+        case 4:  return { d, d + 2, d + 4, d + 8 };
+        default: return { d, d + 2, d + 4 };
+    }
+}
+
+// Вероятные переходы между ступенями (по поп/EDM-практике)
+const double majPrior[7][7] = {
+    // I    ii   iii  IV   V    vi   vii
+    { 0.3, 0.6, 0.4, 0.9, 0.9, 0.8, 0.1 }, // I
+    { 0.3, 0.2, 0.2, 0.4, 1.0, 0.3, 0.4 }, // ii
+    { 0.3, 0.4, 0.2, 0.7, 0.3, 0.9, 0.1 }, // iii
+    { 0.8, 0.5, 0.3, 0.2, 0.9, 0.5, 0.1 }, // IV
+    { 1.0, 0.2, 0.3, 0.6, 0.2, 0.8, 0.1 }, // V
+    { 0.4, 0.8, 0.5, 0.9, 0.6, 0.2, 0.1 }, // vi
+    { 1.0, 0.1, 0.5, 0.2, 0.2, 0.3, 0.1 }, // vii°
+};
+const double minPrior[7][7] = {
+    // i    ii°  III  iv   v    VI   VII
+    { 0.3, 0.2, 0.6, 0.8, 0.5, 0.9, 0.8 }, // i
+    { 0.4, 0.1, 0.2, 0.3, 0.7, 0.2, 0.3 }, // ii°
+    { 0.5, 0.1, 0.2, 0.5, 0.3, 0.7, 0.7 }, // III
+    { 0.7, 0.2, 0.3, 0.2, 0.6, 0.5, 0.7 }, // iv
+    { 0.8, 0.1, 0.3, 0.4, 0.2, 0.6, 0.4 }, // v
+    { 0.5, 0.2, 0.7, 0.6, 0.4, 0.2, 0.9 }, // VI
+    { 0.9, 0.1, 0.8, 0.4, 0.3, 0.5, 0.2 }, // VII
+};
+}
+
+namespace Chords
+{
+std::vector<int> pitches (const Chord& c, int keyRoot, bool minor)
+{
+    std::vector<int> out;
+    for (int D : degreesFor (c)) out.push_back (degPitch (D, keyRoot, minor));
+    // корень аккорда в октаве 48..59 (C3..B3)
+    int shift = 0;
+    while (out[0] + shift < 48) shift += 12;
+    while (out[0] + shift >= 60) shift -= 12;
+    for (auto& p : out) p += shift;
+    return out;
+}
+
+juce::String name (const Chord& c, int keyRoot, bool minor)
+{
+    const int r = degPitch (c.degree, keyRoot, minor);
+    const int third = degPitch (c.degree + 2, keyRoot, minor) - r;
+    const int fifth = degPitch (c.degree + 4, keyRoot, minor) - r;
+    juce::String n = noteNames[((r % 12) + 12) % 12];
+    juce::String q = (third == 3 && fifth == 6) ? "dim" : (third == 3) ? "m" : (fifth == 8) ? "aug" : "";
+    switch (c.type)
+    {
+        case 1:
+        {
+            const int sev = degPitch (c.degree + 6, keyRoot, minor) - r;
+            if (q == "dim") return n + "m7b5";
+            if (q == "m") return n + (sev == 11 ? "m(maj7)" : "m7");
+            return n + (sev == 11 ? "maj7" : "7");
+        }
+        case 2:  return n + "sus2";
+        case 3:  return n + "sus4";
+        case 4:  return n + q + "add9";
+        default: return n + q;
+    }
+}
+
+juce::String roman (const Chord& c, int keyRoot, bool minor)
+{
+    static const char* up[7] = { "I", "II", "III", "IV", "V", "VI", "VII" };
+    static const char* lo[7] = { "i", "ii", "iii", "iv", "v", "vi", "vii" };
+    const int r = degPitch (c.degree, keyRoot, minor);
+    const int third = degPitch (c.degree + 2, keyRoot, minor) - r;
+    const int fifth = degPitch (c.degree + 4, keyRoot, minor) - r;
+    juce::String s = third == 3 ? lo[c.degree] : up[c.degree];
+    if (third == 3 && fifth == 6) s << juce::String::fromUTF8 ("°");
+    return s;
+}
+
+ChordList generate (const NoteList& melody, const Analysis& a, double adventurous, juce::int64 seed)
+{
+    ChordList out;
+    if (! a.valid) return out;
+    juce::Random r (seed);
+    const double bar = a.beatsPerBar;
+    const int slots = std::max (1, a.bars);
+    const auto& prior = a.minor ? minPrior : majPrior;
+    const double temp = 0.12 + adventurous * 0.9;
+    int prev = -1;
+
+    for (int s = 0; s < slots; ++s)
+    {
+        const double t0 = s * bar, t1 = t0 + bar;
+        double score[7];
+        for (int d = 0; d < 7; ++d)
+        {
+            Chord c { d, 0, t0, bar };
+            std::vector<int> pcs;
+            for (int p : pitches (c, a.keyRoot, a.minor)) pcs.push_back (p % 12);
+            double fit = 0, total = 0;
+            for (auto& n : melody)
+            {
+                const double ov = std::min (t1, n.start + n.length) - std::max (t0, n.start);
+                if (ov <= 0) continue;
+                const bool strong = std::abs (n.start - std::round (n.start)) < 0.01;
+                const double w = ov * (strong ? 1.5 : 1.0);
+                const bool inChord = std::find (pcs.begin(), pcs.end(), n.pitch % 12) != pcs.end();
+                fit += inChord ? w : -0.5 * w;
+                total += w;
+            }
+            double sc = total > 0 ? fit / total : 0.3;
+            sc += 0.6 * (prev < 0 ? (d == 0 ? 0.9 : d == 5 ? 0.5 : 0.2) : prior[prev][d]);
+            if (s == slots - 1 && slots > 1)
+                sc += (d == 0 || d == 4 || (a.minor && d == 6)) ? 0.25 : 0.0;
+            if (d == (a.minor ? 1 : 6)) sc -= 0.4; // уменьшённые — редко
+            if (d == prev) sc -= 0.35;             // не повторять аккорд подряд
+            score[d] = sc;
+        }
+        // softmax-выбор: «смелость» = температура
+        double mx = *std::max_element (score, score + 7), sum = 0, pr[7];
+        for (int d = 0; d < 7; ++d) { pr[d] = std::exp ((score[d] - mx) / temp); sum += pr[d]; }
+        double x = r.nextDouble() * sum;
+        int pick = 0;
+        for (int d = 0; d < 7; ++d) { x -= pr[d]; if (x <= 0) { pick = d; break; } }
+
+        Chord c { pick, 0, t0, bar };
+        if (r.nextDouble() < adventurous * 0.6)
+            c.type = 1 + r.nextInt (4);
+        out.push_back (c);
+        prev = pick;
+    }
+    // последний аккорд — до конца фразы
+    if (! out.empty()) out.back().length = a.lengthBeats - out.back().start;
+    return out;
+}
+
+NoteList toNotes (const ChordList& chords, int keyRoot, bool minor, float velocity)
+{
+    NoteList out;
+    for (auto& c : chords)
+        for (int p : pitches (c, keyRoot, minor))
+            out.push_back ({ p, c.start, std::max (0.1, c.length - 0.02), velocity });
+    return out;
+}
+}
