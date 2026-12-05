@@ -183,6 +183,34 @@ int main()
                                && q2.session.variants[0].notes.size() == q.session.variants[0].notes.size();
         std::cout << "Повторное открытие окна: вариантов " << nVar << ", сохранено " << keep << ", в проекте " << persisted << "\n";
         if (! keep || ! persisted) return 1;
+        // смена тональности без записанной мелодии: выбранная мелодия переносится и не пропадает
+        {
+            MelodyHelperProcessor z;
+            std::unique_ptr<juce::AudioProcessorEditor> ed (z.createEditor());
+            juce::TextButton* mel = nullptr; juce::ComboBox* keyB = nullptr;
+            for (auto* c : ed->getChildren())
+            {
+                if (auto* b = dynamic_cast<juce::TextButton*> (c)) if (b->getButtonText() == juce::String::fromUTF8 ("Мелодия")) mel = b;
+                if (auto* cb = dynamic_cast<juce::ComboBox*> (c)) if (cb->getNumItems() == 25) keyB = cb;
+            }
+            if (mel == nullptr || keyB == nullptr) { std::cout << "нет кнопки/списка\n"; return 1; }
+            mel->onClick();
+            const int n = (int) z.session.variants.size();
+            const int sel = z.session.selected;
+            const int p0 = n > 0 && ! z.session.variants[0].notes.empty() ? z.session.variants[0].notes[0].pitch : -1;
+            keyB->setSelectedId (14 + 10, juce::sendNotificationSync);   // A# минор
+            const bool kept = n > 0 && (int) z.session.variants.size() == n && z.session.selected == sel
+                              && z.session.analysis.keyRoot == 10 && z.session.analysis.minor
+                              && z.session.variants[0].notes[0].pitch == p0 + 1;
+            std::cout << "Смена тональности: вариантов " << n << ", мелодия перенесена " << kept << "\n";
+            if (! kept) return 1;
+            if (auto* shotPath = std::getenv ("MH_SHOT"))
+            {
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+                juce::File f (juce::String (shotPath).replace (".png", "-key.png")); f.deleteFile();
+                juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+            }
+        }
         if (auto* shotPath = std::getenv ("MH_SHOT"))
         {
             for (int dark = 0; dark < 2; ++dark)

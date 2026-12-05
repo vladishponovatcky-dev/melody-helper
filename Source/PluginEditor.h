@@ -13,6 +13,9 @@ public:
     void setBarLength (double b) { barLen = b; repaint(); }
     void setChordNotes (const NoteList& c) { chordNotes = c; repaint(); }
     std::function<juce::File()> makeMidiFile;
+    std::function<void (const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
+    int topBand = 0;   // сверху полоса названий аккордов
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override { if (onWheel) onWheel (e, w); }
     void paint (juce::Graphics&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }
@@ -87,6 +90,7 @@ private:
     void saveTexts();
 
     void analyse();
+    void changeKey();
     void generateChords();
     void generateLines (bool arpeggio);
     bool ensureAnalysis();

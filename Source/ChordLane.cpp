@@ -26,55 +26,66 @@ int ChordLane::boundaryAt (float x) const
 void ChordLane::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (Theme::panel);
-    g.fillRoundedRectangle (r, 8.0f);
-
+    const float bh = (float) band;
     if (chords.empty())
     {
-        g.setColour (Theme::dim);
-        g.setFont (Theme::font (13.0f));
-        g.drawText (juce::String::fromUTF8 ("Аккорды появятся после «Анализ» или «Сгенерировать»"), getLocalBounds(), juce::Justification::centred);
+        g.setColour (Theme::dim.withAlpha (0.8f));
+        g.setFont (Theme::font (12.0f));
+        g.drawText (juce::String::fromUTF8 ("Аккорды: нажми «Анализ» или «Сгенерировать»"),
+                    juce::Rectangle<float> (10.0f, 0.0f, r.getWidth() - 20.0f, bh), juce::Justification::centredLeft);
         return;
     }
-    // такты
-    g.setColour (Theme::text.withAlpha (0.10f));
-    for (double b = bar; b < L - 0.001; b += bar) g.fillRect (xOf (b), r.getY(), 1.0f, r.getHeight());
-
     for (int i = 0; i < (int) chords.size(); ++i)
     {
         const auto& c = chords[(size_t) i];
-        juce::Rectangle<float> cr (xOf (c.start) + 2.0f, r.getY() + 3.0f, xOf (c.length) - 4.0f, r.getHeight() - 6.0f);
+        const float x0 = xOf (c.start), w = xOf (c.length);
         const bool active = i == held, hov = i == hover;
-        juce::ColourGradient grad (active ? Theme::accent : Theme::chordTop, cr.getX(), cr.getY(),
-                                   active ? Theme::accent.darker (0.2f) : Theme::chordBottom, cr.getX(), cr.getBottom(), false);
-        g.setGradientFill (grad);
-        g.fillRoundedRectangle (cr, 6.0f);
-        g.setColour (hov ? Theme::accent : (Theme::dark ? Theme::cardBorder.brighter (0.3f) : Theme::cardBorder.darker (0.05f)));
-        g.drawRoundedRectangle (cr, 6.0f, hov ? 1.5f : 1.0f);
-
-        g.setColour (active ? juce::Colours::white : Theme::text);
-        g.setFont (Theme::fontBold (cr.getWidth() > 60 ? 16.0f : 12.5f));
-        g.drawText (Chords::name (c, root, minor), cr.withTrimmedTop (8), juce::Justification::centred);
-        g.setFont (Theme::fontMed (10.5f));
-        g.setColour (active ? juce::Colours::white.withAlpha (0.85f) : Theme::dim);
-        g.drawText (Chords::roman (c, root, minor), cr.reduced (6, 3), juce::Justification::topLeft);
+        // подсветка столбца под аккордом
+        if (active || hov)
+        {
+            g.setColour (Theme::accent.withAlpha (active ? 0.08f : 0.04f));
+            g.fillRect (x0, bh, w, r.getHeight() - bh);
+        }
+        juce::Rectangle<float> cell (x0 + 2.0f, 3.0f, w - 4.0f, bh - 6.0f);
+        if (active || hov)
+        {
+            g.setColour (Theme::accent.withAlpha (active ? 0.22f : 0.10f));
+            g.fillRoundedRectangle (cell, 6.0f);
+        }
+        // название — полупрозрачно, чтобы не мешать нотам
+        g.setColour (Theme::text.withAlpha (active ? 0.95f : (hov ? 0.8f : 0.5f)));
+        g.setFont (Theme::fontBold (w > 50 ? 13.5f : 11.5f));
+        g.drawText (Chords::name (c, root, minor), cell, juce::Justification::centred, true);
+        if (w > 70)
+        {
+            g.setFont (Theme::fontMed (10.0f));
+            g.setColour (Theme::dim.withAlpha (hov || active ? 0.9f : 0.55f));
+            g.drawText (Chords::roman (c, root, minor), cell.reduced (6.0f, 0.0f), juce::Justification::centredLeft, false);
+        }
+        // граница с предыдущим аккордом — на всю высоту
+        if (i > 0)
+        {
+            const bool bhov = hoverBoundary == i - 1 || dragBoundary == i - 1;
+            g.setColour (Theme::accent.withAlpha (bhov ? 0.8f : 0.28f));
+            g.fillRect (x0 - (bhov ? 1.0f : 0.5f), 0.0f, bhov ? 2.0f : 1.0f, r.getHeight());
+            if (bhov)
+            {
+                g.fillRoundedRectangle (x0 - 3.0f, bh * 0.5f - 7.0f, 6.0f, 14.0f, 3.0f);
+            }
+        }
     }
-    // подсказка
-    if (hover >= 0 && held < 0)
-    {
-        g.setColour (Theme::dim);
-        g.setFont (Theme::font (10.5f));
-        g.drawText (juce::String::fromUTF8 ("колесо — аккорд · Shift+колесо — тип · край — длина · ПКМ — меню"),
-                    getLocalBounds().reduced (8, 2), juce::Justification::bottomRight);
-    }
+    // линия под полосой названий
+    g.setColour (Theme::text.withAlpha (0.08f));
+    g.fillRect (0.0f, bh - 0.5f, r.getWidth(), 1.0f);
 }
 
 void ChordLane::mouseMove (const juce::MouseEvent& e)
 {
     const float x = (float) e.position.x;
-    setMouseCursor (boundaryAt (x) >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
-    const int h = chordAt (x);
-    if (h != hover) { hover = h; repaint(); }
+    const int bnd = boundaryAt (x);
+    setMouseCursor (bnd >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
+    const int h = e.position.y < (float) band || bnd >= 0 ? chordAt (x) : -1;
+    if (h != hover || bnd != hoverBoundary) { hover = h; hoverBoundary = bnd; repaint(); }
 }
 
 void ChordLane::mouseDown (const juce::MouseEvent& e)
@@ -105,6 +116,7 @@ void ChordLane::mouseDrag (const juce::MouseEvent& e)
     b.start = t;
     b.length = end - t;
     repaint();
+    if (onDragging) onDragging();
 }
 
 void ChordLane::mouseUp (const juce::MouseEvent&)
