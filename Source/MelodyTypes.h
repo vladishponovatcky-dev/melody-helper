@@ -39,6 +39,9 @@ struct Variant
     juce::String kind;        // Убрать / Добавить / Ход
     juce::String description;
     juce::String tip;
+    juce::String source;      // откуда техника
+    juce::String why;         // почему вариант получил такую оценку
+    double score = 0.0;       // 0..1, оценка «критика»
     NoteList notes;
     double lengthBeats = 4.0;
 };

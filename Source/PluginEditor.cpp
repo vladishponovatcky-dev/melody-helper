@@ -364,7 +364,10 @@ void MelodyHelperEditor::showVariant (int index)
     selected = index;
     auto& v = variants[(size_t) index];
     roll.setNotes (v.notes, v.lengthBeats);
-    details.setText (v.kind + ": " + v.title + "\n\n" + v.description + RU ("\n\nОпыт жанра: ") + v.tip
+    details.setText (v.kind + ": " + v.title + "\n\n" + v.description
+                     + RU ("\n\nОценка: ") + juce::String ((int) std::lround (v.score * 100)) + "%  " + v.why
+                     + RU ("\nТехника: ") + v.source
+                     + RU ("\n\nОпыт жанра: ") + v.tip
                      + RU ("\n\nДлина: ") + juce::String ((int) std::lround (v.lengthBeats / analysis.beatsPerBar)) + RU (" такт(ов), нот: ")
                      + juce::String ((int) v.notes.size()));
 }
@@ -389,7 +392,14 @@ void MelodyHelperEditor::paintListBoxItem (int row, juce::Graphics& g, int w, in
     g.drawText (v.kind.toUpperCase(), 12, 2, w - 16, 13, juce::Justification::left);
     g.setColour (textCol);
     g.setFont (14.0f);
-    g.drawText (v.title, 12, 15, w - 16, 17, juce::Justification::left);
+    g.drawText (v.title, 12, 15, w - 60, 17, juce::Justification::left);
+    // оценка критика: 5 точек
+    const int filled = juce::jlimit (1, 5, (int) std::lround (v.score * 5.0));
+    for (int i = 0; i < 5; ++i)
+    {
+        g.setColour (i < filled ? accent : dim.withAlpha (0.35f));
+        g.fillEllipse ((float) (w - 52 + i * 9), (float) (h / 2 - 3), 6.0f, 6.0f);
+    }
 }
 
 void MelodyHelperEditor::listBoxItemClicked (int row, const juce::MouseEvent&)

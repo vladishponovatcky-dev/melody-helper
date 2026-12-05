@@ -4,6 +4,8 @@
 #include <cmath>
 #include <functional>
 #include <optional>
+#include <set>
+#include <iterator>
 
 namespace
 {
@@ -18,6 +20,8 @@ struct Genre
     std::vector<const char*> arps;
     std::vector<const char*> tips;
     double pushAmount; // насколько сдвигать синкопы (в долях)
+    double density;    // типичная плотность лида, нот на долю
+    double sync;       // типичная доля нот вне сильных долей
 };
 
 const std::vector<Genre>& genres()
@@ -30,7 +34,7 @@ const std::vector<Genre>& genres()
             "Кульминацию часто ставят в последней фразе припева — самая высокая нота ближе к концу.",
             "Хорошо работает повтор короткого мотива 2–3 раза подряд, слушатель запоминает быстрее.",
             "Оставляй паузы между фразами — вокалу/лиду нужно «дыхание»." },
-          0.25 },
+          0.25, 1.5, 0.35 },
         { "EDM", 124, 128, 130,
           { "x-.x-.x-x-.x-.x-", "x.x.x.x.x-x-x---", "x--x--x---x-x-x-", "..x-..x-..x-x-x-", "x-.x-.x-.x-.x-x-" },
           { "0247024702470247", "0.4.7.4.0.4.7.4.", "7.4.2.0.7.4.2.0." },
@@ -38,7 +42,7 @@ const std::vector<Genre>& genres()
             "Ритм «3+3+2» (x--x--x-) — один из самых частых в дропах.",
             "Перед дропом мелодию часто упрощают до одной-двух нот, а в дропе раскрывают.",
             "Прыжок на октаву вверх во второй половине фразы добавляет энергии." },
-          0.25 },
+          0.25, 2.0, 0.45 },
         { "Drum and Bass", 170, 174, 176,
           { "x-------x--x----", "x---..x-x---..x-", "x-x---x---x-x---", "x-----x-x-------", "x---x-----x-x---" },
           { "0...4...7...4...", "0.......4...2...", "0...2...4.......", "7...4...2...0..." },
@@ -46,7 +50,7 @@ const std::vector<Genre>& genres()
             "Лучше меньше нот и больше пространства — бит и бас и так плотные.",
             "Минорные лады и мотивы из 2–4 нот — классика жанра (liquid и neuro).",
             "Попробуй тянуть одну ноту целый такт, меняя только последнюю." },
-          0.5 },
+          0.5, 0.7, 0.30 },
         { "Deep House", 118, 122, 125,
           { "..x-..x-..x-....", "x--x--x-........", "..x..x..x--x....", "x-..x-....x-x-..", "...x..x...x....." },
           { "..0..2..4..2....", "0..4..7.........", "..2...4...0....." },
@@ -54,7 +58,7 @@ const std::vector<Genre>& genres()
             "Мало нот, много офбитов. Ноты чаще ставят между долями.",
             "Минорные септаккорды и мягкие мотивы из 3 нот звучат «по-дипхаусному».",
             "Меняй не ноты, а длительности и паузы — это даёт движение без суеты." },
-          0.5 },
+          0.5, 1.0, 0.65 },
         { "Tropical House", 100, 108, 115,
           { "..x...x...x.x...", "x..x..x.x..x..x.", "..x.x...x.x.x.x.", "x.x.x...x.x.x...", "x..x..x...x.x..." },
           { "0.2.4.2.7.4.2.4.", "0..4..7.4..2....", "..0.2.4...4.2..." },
@@ -62,7 +66,7 @@ const std::vector<Genre>& genres()
             "Пентатоника звучит солнечно и почти всегда «попадает».",
             "Ритм «3+3+2» и офбиты — основа тропикал-хуков.",
             "Хорошо работает перекличка: фраза лида, затем ответ вокального чопа." },
-          0.25 },
+          0.25, 1.5, 0.55 },
         { "Рок", 110, 125, 140,
           { "x-x-x-x-x-x-x-x-", "x---x-x-x---x-x-", "x-.xx-.xx-x-x---", "x-------x-x-x---", "x-x-x---x-x-x---" },
           { "0.4.7.0.4.7.0.4.", "0...4...7...4...", "0.0.4.4.7.7.4.4." },
@@ -70,7 +74,7 @@ const std::vector<Genre>& genres()
             "Повтор риффа 3 раза + изменённый 4-й — классическая схема.",
             "Добавь «блюзовую» ноту (пониженная 5-я) как проходящую.",
             "Унисон или октава с басом делает рифф мощнее." },
-          0.5 },
+          0.5, 2.0, 0.25 },
     };
     return g;
 }
@@ -512,6 +516,369 @@ std::optional<Variant> chop (Ctx& c)
     return make ("Нарезка (плаки)", "Добавить",
                  "Длинные ноты нарезаны на короткие повторы — как плаки в EDM/Tropical, добавляет пульс.", out, c.L);
 }
+
+// ================= Техники из уроков продюсеров (v0.2) =================
+
+// Call & response (EDMProd): ответ начинается выше, ритм вопроса, конец разрешается
+std::optional<Variant> callResponse (Ctx& c)
+{
+    const double half = (c.a.bars >= 2) ? std::floor (c.a.bars / 2.0) * c.bpb : c.L / 2.0;
+    NoteList call;
+    for (auto& n : c.src) if (n.start < half) call.push_back (n);
+    if (call.size() < 2) return {};
+    NoteList out = call;
+    // вопрос оставляем открытым: последняя нота — на II или V ступени
+    {
+        const int d = c.sc.degree (out.back().pitch);
+        const int base = d - (((d % 7) + 7) % 7);
+        out.back().pitch = c.sc.pitch (base + (c.r.nextBool() ? 4 : 1));
+    }
+    const bool octaveDown = c.r.nextFloat() < 0.3f;
+    const int lift = octaveDown ? 0 : (c.r.nextBool() ? 2 : 1);
+    NoteList resp = call;
+    for (size_t i = 0; i < resp.size(); ++i)
+    {
+        auto& n = resp[i];
+        n.start += half;
+        n.pitch = c.sc.shift (n.pitch, lift) - (octaveDown ? 12 : 0);
+        n.velocity *= 0.9f;
+    }
+    resp.back().pitch = c.sc.nearestTonic (resp.back().pitch);
+    resp.back().length = std::max (resp.back().length, std::min (1.0, c.L - resp.back().start));
+    out.insert (out.end(), resp.begin(), resp.end());
+    return make ("Зов и ответ", "Ход",
+                 octaveDown ? "Вторая половина — «ответ» тем же ритмом, но октавой ниже и тише, конец приходит на тонику."
+                            : "Вторая половина — «ответ» тем же ритмом, начинается выше «зова» и приходит на тонику. Зов остаётся открытым.",
+                 out, c.L);
+}
+
+// Rhythm before pitch (MusicRadar): ритм мелодии на 1–2 нотах — моно-хук
+std::optional<Variant> oneNoteHook (Ctx& c)
+{
+    if (c.src.size() < 4) return {};
+    NoteList out = c.src;
+    const int tonic = c.sc.nearestTonic (Analyzer::medianPitch (c.src));
+    const int other = c.r.nextBool() ? c.sc.shift (tonic, 4) : tonic + 12;
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        const bool accent = std::fmod (out[i].start, c.bpb) < 0.01 || (i % 4 == 3);
+        out[i].pitch = accent && c.r.nextFloat() < 0.6f ? other : tonic;
+    }
+    out.back().pitch = c.sc.shift (tonic, 2);
+    return make ("Моно-хук (ритм важнее нот)", "Ход",
+                 "Ритм твоей мелодии сохранён, но сыгран на 1–2 нотах (тоника + квинта/октава). Так делают цепляющие хуки в EDM и хаусе: сначала ритм, потом высоты.",
+                 out, c.L);
+}
+
+// Note spacing (MusicRadar): большинство нот короткие, акценты длинные
+std::optional<Variant> spacing (Ctx& c)
+{
+    if (c.src.size() < 3) return {};
+    NoteList out = c.src;
+    int changed = 0;
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        const double next = (i + 1 < out.size()) ? out[i + 1].start : c.L;
+        const bool phraseEnd = (next - out[i].start) >= 1.0 || i + 1 == out.size() || std::fmod (next, c.bpb) < 0.01;
+        if (phraseEnd) out[i].length = std::max (out[i].length, next - out[i].start);
+        else { out[i].length = std::min (out[i].length, 0.2); out[i].velocity = std::min (1.0f, out[i].velocity * 1.05f); }
+        ++changed;
+    }
+    return make ("Контраст длительностей", "Ход",
+                 "Большинство нот сделаны короткими (стаккато), а последние ноты фраз — длинными. Ритм становится чётче, а концы фраз — весомее.",
+                 out, c.L);
+}
+
+// Chord-based melody (MusicRadar): сильные доли — на тоны аккорда
+std::optional<Variant> chordTones (Ctx& c)
+{
+    NoteList out = c.src;
+    int changed = 0;
+    const int bars = std::max (1, c.a.bars);
+    // простая гармония: I–VI–IV–V (поп/EDM) или i–VI–III–VII (минор)
+    static const int progMaj[4] = { 0, 5, 3, 4 }, progMin[4] = { 0, 5, 2, 6 };
+    const int* prog = c.a.minor ? progMin : progMaj;
+    for (auto& n : out)
+    {
+        const int bar = std::min (bars - 1, (int) (n.start / c.bpb));
+        const bool strong = std::abs (n.start - std::round (n.start)) < 0.01;
+        if (! strong) continue;
+        const int rootDeg = prog[bar % 4];
+        const int d = c.sc.degree (n.pitch);
+        int best = d, bestDist = 100;
+        for (int k = -9; k <= 9; ++k)
+        {
+            const int cand = d + k;
+            const int rel = (((cand - rootDeg) % 7) + 7) % 7;
+            if ((rel == 0 || rel == 2 || rel == 4) && std::abs (k) < bestDist) { best = cand; bestDist = std::abs (k); }
+        }
+        if (best != d) { n.pitch = c.sc.pitch (best); ++changed; }
+    }
+    if (changed == 0) return {};
+    return make (c.a.minor ? "По аккордам i–VI–III–VII" : "По аккордам I–VI–IV–V", "Ход",
+                 "Ноты на сильных долях подведены к тонам популярной прогрессии (по такту на аккорд), слабые доли оставлены как проходящие. Мелодия лучше ляжет на аккорды.",
+                 out, c.L);
+}
+
+// Повтор + изменённый конец (3+1, «мелодическая математика»)
+std::optional<Variant> repeatVaryEnd (Ctx& c)
+{
+    const double unit = (c.a.bars >= 2) ? c.bpb : c.bpb / 2.0;
+    NoteList motif;
+    for (auto& n : c.src) if (n.start < unit) motif.push_back (n);
+    if (motif.size() < 2) return {};
+    const int reps = std::max (2, (int) std::lround (c.L / unit));
+    NoteList out;
+    for (int k = 0; k < reps; ++k)
+        for (auto n : motif) { n.start += k * unit; out.push_back (n); }
+    // последний повтор: два последних звука идут к тонике
+    const size_t m = motif.size();
+    if (out.size() >= 2)
+    {
+        out.back().pitch = c.sc.nearestTonic (out.back().pitch);
+        if (m >= 3) out[out.size() - 2].pitch = c.sc.shift (out.back().pitch, c.r.nextBool() ? 1 : -1);
+        out.back().length = std::max (out.back().length, std::min (1.0, c.L - out.back().start));
+    }
+    return make ("Повтор 3+1", "Ход",
+                 "Первый мотив повторяется, а в последнем повторе конец меняется и приходит на тонику. Классическая схема поп- и рок-хуков: слушатель узнаёт мотив и получает развязку.",
+                 out, c.L);
+}
+
+// Симметрия фраз: вторая фраза — ритм первой, свои ноты
+std::optional<Variant> phraseSymmetry (Ctx& c)
+{
+    if (c.a.bars < 2) return {};
+    const double half = std::floor (c.a.bars / 2.0) * c.bpb;
+    NoteList a, b;
+    for (auto& n : c.src) (n.start < half ? a : b).push_back (n);
+    if (a.size() < 2 || b.empty()) return {};
+    NoteList out = a;
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        MNote n = a[i];
+        n.start += half;
+        n.pitch = b[i % b.size()].pitch;
+        out.push_back (n);
+    }
+    out.back().pitch = c.sc.nearestTonic (out.back().pitch);
+    return make ("Симметрия фраз", "Ход",
+                 "Вторая половина получила тот же ритм и число нот, что и первая, но со своими высотами. «Мелодическая математика» хитмейкеров: одинаковый ритм фраз = легко запомнить.",
+                 out, c.L);
+}
+
+// Stutter (EDM): нарезка начала фразы
+std::optional<Variant> stutter (Ctx& c)
+{
+    if (c.src.size() < 2) return {};
+    NoteList out;
+    int done = 0;
+    const double phrase = (c.a.bars >= 2) ? 2.0 * c.bpb : c.bpb;
+    for (auto& n : c.src)
+    {
+        const bool phraseStart = std::fmod (n.start, phrase) < 0.01 && n.length >= 0.5;
+        if (phraseStart && c.r.nextFloat() < 0.8f)
+        {
+            for (int k = 0; k < 4; ++k)
+                out.push_back ({ n.pitch, n.start + k * 0.125, 0.1, n.velocity * (0.6f + 0.1f * k) });
+            out.push_back ({ n.pitch, n.start + 0.5, n.length - 0.5, n.velocity });
+            ++done;
+        }
+        else out.push_back (n);
+    }
+    if (done == 0) return {};
+    return make ("Статтер", "Добавить",
+                 "Начало каждой фразы «заикается» быстрыми повторами (1/32) с нарастанием громкости. Приём для билдапов и дропов в EDM.",
+                 out, c.L);
+}
+
+// Offbeat (Deep House): ноты переносятся на «и»
+std::optional<Variant> offbeat (Ctx& c)
+{
+    NoteList out;
+    for (auto n : c.src)
+    {
+        n.start = std::floor (n.start) + 0.5;
+        n.length = c.r.nextBool() ? 0.25 : 0.4;
+        if (out.empty() || std::abs (out.back().start - n.start) > 0.01) out.push_back (n);
+    }
+    if (out.size() < 2) return {};
+    return make ("Офбит-стабы", "Ход",
+                 "Ноты перенесены на слабые «и» между долями и укорочены — как аккордовые стабы в Deep House (между бочками).",
+                 out, c.L);
+}
+
+// Half-time (DnB): мелодия растянута вдвое
+std::optional<Variant> halfTime (Ctx& c)
+{
+    NoteList out;
+    for (auto n : c.src)
+        if (n.start < c.L / 2.0) { n.start *= 2.0; n.length *= 2.0; out.push_back (n); }
+    if (out.size() < 2) return {};
+    return make ("Полутемп", "Ход",
+                 "Первая половина мелодии растянута вдвое (ноты в 2 раза длиннее). В DnB так лид звучит спокойно поверх быстрого бита.",
+                 out, c.L);
+}
+
+// Blue note (рок): хроматическая пониженная V
+std::optional<Variant> blueNote (Ctx& c)
+{
+    NoteList out = c.src;
+    int added = 0;
+    const int b5 = (c.sc.root + 6) % 12;
+    for (size_t i = 0; i + 1 < c.src.size(); ++i)
+    {
+        const auto& x = c.src[i];
+        const auto& y = c.src[i + 1];
+        const int lo = std::min (x.pitch, y.pitch), hi = std::max (x.pitch, y.pitch);
+        int target = -1;
+        for (int p = lo + 1; p < hi; ++p) if (p % 12 == b5) target = p;
+        if (target < 0 || x.length < 0.5) continue;
+        const double t = y.start - 0.25;
+        if (t <= x.start + 0.15) continue;
+        out[i].length = std::min (out[i].length, t - x.start);
+        out.push_back ({ target, t, 0.25, x.velocity * 0.9f });
+        ++added;
+    }
+    if (added == 0)
+    {
+        // нет подходящих мест — короткий блюзовый подход к последней ноте
+        auto& last = out.back();
+        if (last.start < 0.5 || last.length < 0.5) return {};
+        const int tgt = last.pitch;
+        last.start += 0.25; last.length -= 0.25;
+        out.push_back ({ tgt - 1, last.start - 0.25, 0.25, last.velocity * 0.85f });
+    }
+    return make ("Блюзовая нота", "Добавить",
+                 "Добавлены хроматические проходящие ноты (пониженная V или подход на полутон снизу). Типичный рок/блюз-приём для «грязи» в риффе.",
+                 out, c.L);
+}
+
+// Заполнение скачка (теория мелодии): после большого скачка — шаг назад
+std::optional<Variant> leapRecovery (Ctx& c)
+{
+    NoteList out = c.src;
+    int fixed = 0;
+    for (size_t i = 1; i + 1 < out.size(); ++i)
+    {
+        const int leap = out[i].pitch - out[i - 1].pitch;
+        if (std::abs (leap) < 5) continue;
+        const int dir = leap > 0 ? -1 : 1;
+        const int want = c.sc.shift (out[i].pitch, dir);
+        if (out[i + 1].pitch != want) { out[i + 1].pitch = want; ++fixed; }
+    }
+    if (fixed == 0) return {};
+    return make ("Компенсация скачков", "Ход",
+                 "После каждого большого скачка следующая нота идёт на ступень назад. Старое правило мелодии: так скачки звучат естественно и поются легче.",
+                 out, c.L);
+}
+
+// ================= «Критик»: оценка варианта =================
+struct Verdict { double score; juce::String why; };
+
+Verdict judge (const NoteList& v, const NoteList& orig, const Ctx& c)
+{
+    if (v.empty()) return { 0.0, {} };
+    juce::StringArray plus, minus;
+    double sum = 0, wsum = 0;
+    auto add = [&] (double val, double w) { sum += juce::jlimit (0.0, 1.0, val) * w; wsum += w; };
+
+    // 1. ноты в ладу
+    int inSc = 0;
+    for (auto& n : v) if (c.sc.inScale (n.pitch)) ++inSc;
+    const double inRatio = (double) inSc / v.size();
+    add (inRatio >= 0.9 ? 1.0 : inRatio, 1.5);
+    if (inRatio < 0.85) minus.add (RU ("много нот вне лада"));
+
+    // 2. скачки и их компенсация
+    int big = 0, recovered = 0, steps = 0;
+    for (size_t i = 1; i < v.size(); ++i)
+    {
+        const int d = v[i].pitch - v[i - 1].pitch;
+        if (std::abs (d) <= 2) ++steps;
+        if (std::abs (d) > 7)
+        {
+            ++big;
+            if (i + 1 < v.size() && (v[i + 1].pitch - v[i].pitch) * d < 0) ++recovered;
+        }
+    }
+    const double nInt = std::max<size_t> (1, v.size() - 1);
+    add (1.0 - 2.0 * (big - recovered) / nInt, 1.0);
+    if (big > recovered + 1) minus.add (RU ("резкие скачки"));
+    else if (steps / nInt > 0.5) plus.add (RU ("плавное движение"));
+
+    // 3. диапазон
+    int lo = 127, hi = 0;
+    for (auto& n : v) { lo = std::min (lo, n.pitch); hi = std::max (hi, n.pitch); }
+    const int range = hi - lo;
+    add (range <= 12 ? 1.0 : range <= 19 ? 0.7 : 0.35, 0.7);
+    if (range > 19) minus.add (RU ("слишком широкий диапазон"));
+
+    // 4. устойчивое окончание
+    const int endRel = (((v.back().pitch - c.sc.root) % 12) + 12) % 12;
+    const int third = c.a.minor ? 3 : 4;
+    const double endVal = endRel == 0 ? 1.0 : (endRel == third || endRel == 7) ? 0.8 : 0.35;
+    add (endVal, 1.0);
+    if (endRel == 0) plus.add (RU ("завершается на тонике"));
+    else if (endVal < 0.5) minus.add (RU ("конец звучит незавершённо"));
+
+    // 5. плотность под жанр
+    const double dens = v.size() / std::max (1.0, c.L);
+    const double dScore = std::exp (-std::abs (std::log (std::max (0.05, dens) / c.g.density)));
+    add (dScore, 1.0);
+    if (dScore > 0.8) plus.add (RU ("плотность в духе жанра"));
+    else if (dens > c.g.density * 1.8) minus.add (RU ("слишком много нот для жанра"));
+    else if (dens < c.g.density * 0.5) minus.add (RU ("мало нот для жанра"));
+
+    // 6. синкопы под жанр
+    int weak = 0;
+    for (auto& n : v) { const double f = n.start - std::floor (n.start); if (f > 0.05 && f < 0.95) ++weak; }
+    const double sync = (double) weak / v.size();
+    add (1.0 - 2.0 * std::abs (sync - c.g.sync), 0.7);
+    if (std::abs (sync - c.g.sync) < 0.15) plus.add (RU ("ритм в духе жанра"));
+
+    // 7. повторяемость мотива (запоминаемость)
+    if (c.a.bars >= 2)
+    {
+        auto onsets = [&] (int bar)
+        {
+            std::set<int> s;
+            for (auto& n : v)
+                if (n.start >= bar * c.bpb && n.start < (bar + 1) * c.bpb)
+                    s.insert ((int) std::lround ((n.start - bar * c.bpb) * 4));
+            return s;
+        };
+        const auto first = onsets (0);
+        double sim = 0;
+        for (int b = 1; b < c.a.bars; ++b)
+        {
+            const auto o = onsets (b);
+            std::vector<int> inter;
+            std::set_intersection (first.begin(), first.end(), o.begin(), o.end(), std::back_inserter (inter));
+            const size_t uni = first.size() + o.size() - inter.size();
+            sim += uni ? (double) inter.size() / uni : 1.0;
+        }
+        sim /= (c.a.bars - 1);
+        add (sim >= 0.35 && sim <= 0.85 ? 1.0 : sim > 0.85 ? 0.75 : 0.4 + sim, 0.8);
+        if (sim >= 0.35 && sim <= 0.85) plus.add (RU ("мотив повторяется с вариацией"));
+        else if (sim < 0.2) minus.add (RU ("нет повторяющегося мотива"));
+    }
+
+    // 8. новизна относительно оригинала
+    std::set<std::pair<int, int>> so, sv;
+    for (auto& n : orig) so.insert ({ n.pitch, (int) std::lround (n.start * 4) });
+    for (auto& n : v) sv.insert ({ n.pitch, (int) std::lround (n.start * 4) });
+    std::vector<std::pair<int, int>> inter;
+    std::set_intersection (so.begin(), so.end(), sv.begin(), sv.end(), std::back_inserter (inter));
+    const double same = (double) inter.size() / std::max<size_t> (1, so.size() + sv.size() - inter.size());
+    add (same > 0.92 ? 0.2 : 1.0, 0.8);
+    if (same > 0.92) minus.add (RU ("почти не отличается от оригинала"));
+
+    juce::String why;
+    if (! plus.isEmpty()) why << "+ " << plus.joinIntoString (", ");
+    if (! minus.isEmpty()) why << (why.isEmpty() ? "" : "; ") << "- " << minus.joinIntoString (", ");
+    return { wsum > 0 ? sum / wsum : 0.0, why };
+}
+
 } // namespace
 
 namespace Generator
@@ -534,29 +901,68 @@ std::vector<Variant> makeVariants (const NoteList& melody, const Analysis& a, in
     std::vector<Variant> out;
     if (! a.valid || melody.empty()) return out;
 
-    juce::Random r (seed);
     const Genre& g = genreAt (genre);
-    Ctx c { melody, a, g, r, Scale { a.keyRoot, a.scale }, a.lengthBeats, a.beatsPerBar };
+    using Fn = std::optional<Variant> (*) (Ctx&);
+    // жанры, где приём особенно уместен (биты: 0 поп, 1 EDM, 2 DnB, 3 Deep, 4 Tropical, 5 рок)
+    struct Tech { Fn fn; const char* source; int genres; };
+    static const Tech techs[] = {
+        { simplify,       "Минимализм: меньше нот — сильнее хук (EDMProd, Loop Trap)", 0b011110 },
+        { mergeRepeats,   "Упрощение ритма", 0b001100 },
+        { breathe,        "Паузы между фразами (поп-топлайн)", 0b000001 },
+        { passing,        "Проходящие ноты (теория мелодии)", 0b100001 },
+        { thirds,         "Гармонизация терцией", 0b110001 },
+        { genreRhythm,    "Типовые ритмы жанра (3+3+2, офбиты)", 0b111111 },
+        { questionAnswer, "Вопрос — ответ (поп-songwriting)", 0b000001 },
+        { sequence,       "Секвенция (теория мелодии)", 0b100011 },
+        { climax,         "Кульминация в конце фразы", 0b000011 },
+        { syncopate,      "Синкопа-«подталкивание»", 0b011011 },
+        { pentaHook,      "Пентатоника (Splice: Tropical House)", 0b110000 },
+        { inversion,      "Обращение мотива (теория мелодии)", 0b000000 },
+        { arpeggio,       "Мелодия из аккорда + арпеджио (MusicRadar)", 0b010110 },
+        { chop,           "Плаки-повторы (EDM/Tropical)", 0b010010 },
+        { callResponse,   "Call & response (EDMProd)", 0b111111 },
+        { oneNoteHook,    "Rhythm before pitch (MusicRadar, 16 hook tips)", 0b001010 },
+        { spacing,        "Note spacing (MusicRadar, 16 hook tips)", 0b010011 },
+        { chordTones,     "Chord-based melody (MusicRadar, 16 hook tips)", 0b010011 },
+        { repeatVaryEnd,  "Повтор + изменённый конец (Max Martin, рок-риффы 3+1)", 0b100011 },
+        { phraseSymmetry, "Melodic math — симметрия фраз (Max Martin)", 0b000011 },
+        { stutter,        "Stutter (MusicRadar, EDM-билдапы)", 0b000010 },
+        { offbeat,        "Офбит-стабы (EDMProd: Classic Deep House)", 0b011000 },
+        { halfTime,       "Half-time (EDMProd: Liquid DnB)", 0b000100 },
+        { blueNote,       "Блюзовая нота (рок/блюз)", 0b100000 },
+        { leapRecovery,   "Компенсация скачка (теория мелодии)", 0b000000 },
+    };
 
-    using Fn = std::function<std::optional<Variant> (Ctx&)>;
-    std::vector<Fn> fns { simplify, mergeRepeats, breathe, passing, thirds, genreRhythm, questionAnswer,
-                          sequence, climax, syncopate, pentaHook, inversion, arpeggio, chop };
-
-    for (auto& f : fns)
-        if (auto v = f (c))
+    int ti = 0;
+    for (auto& t : techs)
+    {
+        std::optional<Variant> best;
+        // несколько попыток со случайными параметрами — критик выбирает лучшую
+        for (int attempt = 0; attempt < 4; ++attempt)
         {
-            v->tip = pick (r, g.tips);
-            // единая длина и диапазон для всех вариантов
+            juce::Random r (seed * 7919 + ti * 104729 + attempt * 31 + 1);
+            Ctx c { melody, a, g, r, Scale { a.keyRoot, a.scale }, a.lengthBeats, a.beatsPerBar };
+            auto v = t.fn (c);
+            if (! v) break;
             Analyzer::fitLength (v->notes, c.L, c.bpb, true);
             Analyzer::foldOctaves (v->notes, a.octaveLimit, a.center);
             tidy (v->notes, c.L);
             v->lengthBeats = c.L;
-            if (! v->notes.empty()) out.push_back (std::move (*v));
+            if (v->notes.empty()) continue;
+            auto verdict = judge (v->notes, melody, c);
+            v->score = verdict.score + (((t.genres >> genre) & 1) ? 0.06 : 0.0);
+            v->why = verdict.why;
+            v->source = RU (t.source);
+            v->tip = pick (r, g.tips);
+            if (! best || v->score > best->score) best = std::move (v);
         }
+        if (best) out.push_back (std::move (*best));
+        ++ti;
+    }
 
-    // перемешиваем порядок
-    for (int i = (int) out.size() - 1; i > 0; --i)
-        std::swap (out[(size_t) i], out[(size_t) r.nextInt (i + 1)]);
+    std::stable_sort (out.begin(), out.end(), [] (const Variant& x, const Variant& y) { return x.score > y.score; });
+    // растягиваем шкалу, чтобы разница между вариантами была заметна
+    for (auto& v : out) v.score = juce::jlimit (0.05, 1.0, (v.score - 0.55) / 0.45);
     return out;
 }
 

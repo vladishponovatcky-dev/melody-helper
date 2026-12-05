@@ -22,7 +22,7 @@ int main()
             if (v.notes.empty()) { std::cout << "  ПУСТО: " << v.title << "\n"; return 1; }
             for (auto& n : v.notes)
                 if (n.start < 0 || n.start >= v.lengthBeats || n.length <= 0) { std::cout << "  ПЛОХАЯ НОТА в " << v.title << "\n"; return 1; }
-            if (g == 0) std::cout << "  [" << v.kind << "] " << v.title << " (" << v.notes.size() << ")\n";
+            if (g == 0) std::cout << "  " << (int) (v.score * 100) << "% [" << v.kind << "] " << v.title << " (" << v.notes.size() << ") " << v.why << "\n";
         }
         std::cout << "  " << Generator::recommendBpm (a, g, 140) << "\n";
         total += (int) vs.size();
