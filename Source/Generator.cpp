@@ -1061,6 +1061,8 @@ juce::StringArray genreNames()
     return s;
 }
 
+int genreFamily (int genre) { return genreAt (genre).family; }
+
 juce::String genreTip (int genre, juce::int64 seed)
 {
     juce::Random r (seed);

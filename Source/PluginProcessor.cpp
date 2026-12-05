@@ -1,46 +1,18 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-// ================= Встроенный синт =================
-void SimpleVoice::startNote (int note, float vel, juce::SynthesiserSound*, int)
-{
-    phase = 0;
-    lp = 0;
-    inc = juce::MidiMessage::getMidiNoteInHertz (note) / getSampleRate();
-    level = 0.25f * juce::jlimit (0.2f, 1.0f, vel);
-    adsr.setSampleRate (getSampleRate());
-    adsr.setParameters ({ 0.005f, 0.25f, 0.55f, 0.15f });
-    adsr.noteOn();
-}
-
-void SimpleVoice::stopNote (float, bool allowTail)
-{
-    if (allowTail) adsr.noteOff();
-    else { adsr.reset(); clearCurrentNote(); }
-}
-
-void SimpleVoice::renderNextBlock (juce::AudioBuffer<float>& out, int start, int num)
-{
-    if (! isVoiceActive()) return;
-    for (int i = 0; i < num; ++i)
-    {
-        const double saw = 2.0 * phase - 1.0;
-        lp += 0.12 * (saw - lp);
-        const float s = (float) (0.55 * std::sin (juce::MathConstants<double>::twoPi * phase) + 0.35 * lp)
-                      * level * adsr.getNextSample();
-        for (int ch = 0; ch < out.getNumChannels(); ++ch) out.addSample (ch, start + i, s);
-        phase += inc;
-        if (phase >= 1.0) phase -= 1.0;
-        if (! adsr.isActive()) { clearCurrentNote(); break; }
-    }
-}
-
 // ================= Процессор =================
 MelodyHelperProcessor::MelodyHelperProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
-    for (int i = 0; i < 20; ++i) synth.addVoice (new SimpleVoice());
-    synth.addSound (new SimpleSound());
+    for (int i = 0; i < 12; ++i) melodySynth.addVoice (new PresetVoice (melodyPreset));
+    for (int i = 0; i < 16; ++i) chordSynth.addVoice (new PresetVoice (chordPreset));
+    melodySynth.addSound (new PresetSound());
+    chordSynth.addSound (new PresetSound());
+    addParameter (volume = new juce::AudioParameterFloat (juce::ParameterID { "volume", 1 }, juce::String::fromUTF8 ("Громкость"),
+                                                          juce::NormalisableRange<float> (-40.0f, 6.0f, 0.1f), 0.0f,
+                                                          juce::AudioParameterFloatAttributes().withLabel ("dB")));
+    drumHits.reserve (64);
     pendingStart.fill (-1.0);
     captured.reserve (4096);
     previewNotes.reserve (4096);
@@ -54,8 +26,12 @@ bool MelodyHelperProcessor::isBusesLayoutSupported (const BusesLayout& layouts) 
 
 void MelodyHelperProcessor::prepareToPlay (double sampleRate, int)
 {
-    synth.setCurrentPlaybackSampleRate (sampleRate);
+    melodySynth.setCurrentPlaybackSampleRate (sampleRate);
+    chordSynth.setCurrentPlaybackSampleRate (sampleRate);
+    drums.prepare (sampleRate);
     uiMidi.reset (sampleRate);
+    gainSmooth.reset (sampleRate, 0.05);
+    gainSmooth.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
 }
 
 void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -84,6 +60,24 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     const double blockBeat = hostClock ? ppq : internalBeat;
 
     juce::MidiBuffer synthMidi;
+    drumHits.clear();
+
+    // прослушивание идёт вместе с транспортом FL: пауза — стоп, Play — продолжить
+    if (wasPlaying && ! playing && previewOn.load())
+    {
+        previewOn.store (false);
+        armed.store (true);
+        stopAllPreviewNotes (synthMidi, 0);
+        drums.stopAll();
+    }
+    else if (! wasPlaying && playing && armed.load())
+    {
+        armed.store (false);
+        previewReset.store (true);
+        previewOn.store (true);
+    }
+    wasPlaying = playing;
+
     const bool preview = previewOn.load();
 
     for (const auto meta : midi)
@@ -129,12 +123,14 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     {
         stopAllPreviewNotes (synthMidi, 0);
         synthMidi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+        synthMidi.addEvent (juce::MidiMessage::allNotesOff (2), 0);
+        drums.stopAll();
         previewBeat = 0.0;
         expectedNextBeat = -1.0;
     }
 
     if (preview)
-        renderPreview (synthMidi, numSamples, bpm, hostClock, ppq);
+        renderPreview (synthMidi, numSamples, bpm, hostClock, ppq, barLenForDrums.load());
 
     // ноты от окна (прослушивание аккорда)
     {
@@ -143,22 +139,55 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         synthMidi.addEvents (ui, 0, numSamples, 0);
     }
 
+    // разделяем: канал 2 — аккорды, остальное — мелодия
+    juce::MidiBuffer melMidi, chordMidi;
+    for (const auto meta : synthMidi)
+    {
+        const auto m = meta.getMessage();
+        if (m.getChannel() == 2) chordMidi.addEvent (m, meta.samplePosition);
+        else melMidi.addEvent (m, meta.samplePosition);
+    }
+
     buffer.clear();
-    synth.renderNextBlock (buffer, synthMidi, 0, numSamples);
+    melodySynth.renderNextBlock (buffer, melMidi, 0, numSamples);
+    chordSynth.renderNextBlock (buffer, chordMidi, 0, numSamples);
+
+    // ударные — с точностью до сэмпла
+    {
+        std::sort (drumHits.begin(), drumHits.end());
+        const int kit = drumKit.load();
+        const float dg = drumLevel.load();
+        int pos = 0;
+        for (auto& h : drumHits)
+        {
+            if (h.first > pos) { drums.render (buffer, pos, h.first - pos, dg); pos = h.first; }
+            drums.trigger (h.second, h.second == DrumMachine::HatClosed ? 0.6f : 1.0f, kit);
+        }
+        if (pos < numSamples) drums.render (buffer, pos, numSamples - pos, dg);
+    }
+
+    gainSmooth.setTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float gn = gainSmooth.getNextValue();
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            buffer.setSample (ch, i, std::tanh (buffer.getSample (ch, i) * gn)); // мягкий лимитер
+    }
     midi.clear();
 }
 
 void MelodyHelperProcessor::stopAllPreviewNotes (juce::MidiBuffer& out, int sample)
 {
-    for (int p = 0; p < 128; ++p)
-        if (previewSounding[(size_t) p])
-        {
-            out.addEvent (juce::MidiMessage::noteOff (1, p), sample);
-            previewSounding[(size_t) p] = false;
-        }
+    for (int ch = 1; ch <= 2; ++ch)
+        for (int p = 0; p < 128; ++p)
+            if (previewSounding[(size_t) ch][(size_t) p])
+            {
+                out.addEvent (juce::MidiMessage::noteOff (ch, p), sample);
+                previewSounding[(size_t) ch][(size_t) p] = false;
+            }
 }
 
-void MelodyHelperProcessor::renderPreview (juce::MidiBuffer& out, int numSamples, double bpm, bool hostPlaying, double hostPpq)
+void MelodyHelperProcessor::renderPreview (juce::MidiBuffer& out, int numSamples, double bpm, bool hostPlaying, double hostPpq, double barLen)
 {
     const juce::SpinLock::ScopedTryLockType sl (previewLock);
     if (! sl.isLocked()) return;
@@ -178,19 +207,50 @@ void MelodyHelperProcessor::renderPreview (juce::MidiBuffer& out, int numSamples
         auto toSample = [&] (double b) { return juce::jlimit (0, numSamples - 1, (int) ((b - from + offsetBeats) * spb)); };
         for (auto& n : previewNotes) // сначала note-off
         {
+            const int ch = n.channel == 2 ? 2 : 1;
             const double end = juce::jmin (n.start + n.length, L - 0.0005);
-            if (end >= from && end < to && previewSounding[(size_t) n.pitch])
+            if (end >= from && end < to && previewSounding[(size_t) ch][(size_t) n.pitch])
             {
-                out.addEvent (juce::MidiMessage::noteOff (1, n.pitch), toSample (end));
-                previewSounding[(size_t) n.pitch] = false;
+                out.addEvent (juce::MidiMessage::noteOff (ch, n.pitch), toSample (end));
+                previewSounding[(size_t) ch][(size_t) n.pitch] = false;
             }
         }
         for (auto& n : previewNotes)
             if (n.start >= from && n.start < to)
             {
-                out.addEvent (juce::MidiMessage::noteOn (1, n.pitch, juce::jlimit (0.05f, 1.0f, n.velocity)), toSample (n.start));
-                previewSounding[(size_t) n.pitch] = true;
+                const int ch = n.channel == 2 ? 2 : 1;
+                out.addEvent (juce::MidiMessage::noteOn (ch, n.pitch, juce::jlimit (0.05f, 1.0f, n.velocity)), toSample (n.start));
+                previewSounding[(size_t) ch][(size_t) n.pitch] = true;
             }
+
+        // ударные по шестнадцатым
+        if (drumsOn.load())
+        {
+            // стили: 0 поп, 1 EDM, 2 полутемп, 3 хаус, 4 латин/дембоу, 5 рок, 6 трэп, 7 DnB
+            static const char* pat[8][5] = {
+                { "x.......x.x.....", "....x.......x...", "",                 "x.x.x.x.x.x.x.x.", "" },
+                { "x...x...x...x...", "",                 "....x.......x...", "",                 "..x...x...x...x." },
+                { "x.........x.....", "........x.......", "",                 "x.x.x.x.x.x.x.x.", "" },
+                { "x...x...x...x...", "",                 "....x.......x...", ".x.x.x.x.x.x.x.x", "..x...x...x...x." },
+                { "x...x...x...x...", "...x..x....x..x.", "",                 "x.x.x.x.x.x.x.x.", "" },
+                { "x.....x.x.......", "....x.......x...", "",                 "x.x.x.x.x.x.x.x.", "" },
+                { "x......x..x.....", "",                 "........x.......", "xxxxxxxxxxxxxxxx", "" },
+                { "x.........x.....", "....x.......x...", "",                 "x.x.x.x.x.x.x.x.", "" },
+            };
+            const int st = juce::jlimit (0, 7, drumStyle.load());
+            const double bl = juce::jmax (0.25, barLen);
+            for (long k = (long) std::ceil (from * 4.0 - 1e-9); k * 0.25 < to - 1e-9; ++k)
+            {
+                const double b = k * 0.25;
+                const int step = (int) std::lround (std::fmod (b, bl) * 4.0) % 16;
+                for (int piece = 0; piece < 5; ++piece)
+                {
+                    const char* row = pat[st][piece];
+                    if (row[0] != 0 && row[step] == 'x' && drumHits.size() < 60)
+                        drumHits.push_back ({ toSample (b), piece });
+                }
+            }
+        }
     };
 
     if (b0 + dur <= L) emit (b0, b0 + dur, 0.0);
@@ -231,6 +291,7 @@ void MelodyHelperProcessor::startPreview (const NoteList& notes, double lengthBe
         previewNotes.assign (notes.begin(), notes.begin() + (long) juce::jmin<size_t> (notes.size(), 4000));
         previewLen = lengthBeats;
     }
+    armed.store (false);
     if (keepPosition && previewOn.load()) previewStopNotes.store (true);
     else previewReset.store (true);
     previewOn.store (true);
@@ -262,6 +323,7 @@ void MelodyHelperProcessor::setChords (const ChordList& c)
 void MelodyHelperProcessor::stopPreview()
 {
     previewOn.store (false);
+    armed.store (false);
     previewReset.store (true);
 }
 
@@ -278,6 +340,12 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("octaves", octaves.load());
     xml.setAttribute ("chordsInPreview", chordsInPreview.load());
     xml.setAttribute ("adventurous", (double) adventurous.load());
+    xml.setAttribute ("melodyPreset", melodyPreset.load());
+    xml.setAttribute ("chordPreset", chordPreset.load());
+    xml.setAttribute ("drumsOn", drumsOn.load());
+    xml.setAttribute ("drumKit", drumKit.load());
+    xml.setAttribute ("drumLevel", (double) drumLevel.load());
+    xml.setAttribute ("volume", (double) volume->get());
     for (auto& c : getChords())
     {
         auto* e = xml.createNewChildElement ("chord");
@@ -310,6 +378,12 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         octaves.store (xml->getIntAttribute ("octaves", 0));
         chordsInPreview.store (xml->getBoolAttribute ("chordsInPreview", true));
         adventurous.store ((float) xml->getDoubleAttribute ("adventurous", 0.3));
+        melodyPreset.store (juce::jlimit (0, Sounds::numPresets() - 1, xml->getIntAttribute ("melodyPreset", 1)));
+        chordPreset.store (juce::jlimit (0, Sounds::numPresets() - 1, xml->getIntAttribute ("chordPreset", 9)));
+        drumsOn.store (xml->getBoolAttribute ("drumsOn", false));
+        drumKit.store (xml->getIntAttribute ("drumKit", 0));
+        drumLevel.store ((float) xml->getDoubleAttribute ("drumLevel", 0.8));
+        *volume = (float) xml->getDoubleAttribute ("volume", 0.0);
         ChordList cl;
         for (auto* e : xml->getChildWithTagNameIterator ("chord"))
             cl.push_back ({ e->getIntAttribute ("d"), e->getIntAttribute ("t"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l") });

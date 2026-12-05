@@ -10,6 +10,7 @@ struct MNote
     double start = 0.0;   // в долях (четвертях) от начала фразы
     double length = 1.0;  // в долях
     float velocity = 0.8f;
+    int channel = 1;      // 1 мелодия, 2 аккорды
 };
 
 using NoteList = std::vector<MNote>;

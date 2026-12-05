@@ -6,27 +6,7 @@
 #include "MelodyTypes.h"
 #include "Chords.h"
 
-// Простой встроенный синт для прослушивания (мягкий саw+sine с огибающей)
-struct SimpleSound : juce::SynthesiserSound
-{
-    bool appliesToNote (int) override { return true; }
-    bool appliesToChannel (int) override { return true; }
-};
-
-struct SimpleVoice : juce::SynthesiserVoice
-{
-    bool canPlaySound (juce::SynthesiserSound* s) override { return dynamic_cast<SimpleSound*> (s) != nullptr; }
-    void startNote (int note, float vel, juce::SynthesiserSound*, int) override;
-    void stopNote (float, bool allowTail) override;
-    void pitchWheelMoved (int) override {}
-    void controllerMoved (int, int) override {}
-    using juce::SynthesiserVoice::renderNextBlock;
-    void renderNextBlock (juce::AudioBuffer<float>&, int start, int num) override;
-
-    double phase = 0, inc = 0, lp = 0;
-    float level = 0;
-    juce::ADSR adsr;
-};
+#include "Sounds.h"
 
 class MelodyHelperProcessor : public juce::AudioProcessor
 {
@@ -85,10 +65,24 @@ public:
     std::atomic<int> keyChoice { 0 };        // 0 = как в мелодии, 1..12 мажор C..B, 13..24 минор C..B
     std::atomic<int> octaves { 0 };          // 0 = без ограничения
     std::atomic<bool> chordsInPreview { true };
+    std::atomic<int> melodyPreset { 1 };     // пианино
+    std::atomic<int> chordPreset { 9 };      // пэд
+    std::atomic<bool> drumsOn { false };
+    std::atomic<int> drumKit { 0 };
+    std::atomic<int> drumStyle { 0 };        // семейство жанра 0..5 (+ особые)
+    std::atomic<float> drumLevel { 0.8f };
+    juce::AudioParameterFloat* volume = nullptr; // громкость, дБ
+    bool isPausedWithHost() const { return armed.load(); }
+    void setBarLength (double b) { barLenForDrums.store (b); }
     std::atomic<float> adventurous { 0.3f };
 
 private:
-    juce::Synthesiser synth;
+    juce::Synthesiser melodySynth, chordSynth;
+    DrumMachine drums;
+    juce::SmoothedValue<float> gainSmooth;
+    bool wasPlaying = false;
+    std::atomic<bool> armed { false };       // прослушивание на паузе вместе с FL
+    std::atomic<double> barLenForDrums { 4.0 };
 
     juce::SpinLock captureLock;
     NoteList captured;
@@ -104,7 +98,7 @@ private:
     std::atomic<bool> previewReset { false };
     double previewBeat = 0.0;
     double expectedNextBeat = -1.0;
-    std::array<bool, 128> previewSounding {};
+    std::array<std::array<bool, 128>, 3> previewSounding {};
 
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<int> hostNum { 4 }, hostDen { 4 };
@@ -113,7 +107,8 @@ private:
     juce::SpinLock chordLock;
     ChordList chords;
 
-    void renderPreview (juce::MidiBuffer& out, int numSamples, double bpm, bool hostPlaying, double hostPpq);
+    void renderPreview (juce::MidiBuffer& out, int numSamples, double bpm, bool hostPlaying, double hostPpq, double barLen);
+    std::vector<std::pair<int, int>> drumHits; // (сэмпл, инструмент)
     void stopAllPreviewNotes (juce::MidiBuffer& out, int sample);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MelodyHelperProcessor)

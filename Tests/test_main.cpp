@@ -96,6 +96,54 @@ int main()
     for (int blk = 0; blk < 100; ++blk) { juce::MidiBuffer midi; p.processBlock (buf, midi); if (blk > 60) tail = std::max (tail, buf.getMagnitude (0, 512)); }
     std::cout << "Пик прослушивания " << peak << ", хвост после стопа " << tail << "\n";
 
+    // все звуки дают конечный, ненулевой сигнал
+    for (int pr = 0; pr < Sounds::numPresets(); ++pr)
+    {
+        MelodyHelperProcessor q;
+        q.setRateAndBufferSizeDetails (48000, 512);
+        q.prepareToPlay (48000, 512);
+        q.melodyPreset.store (pr);
+        q.startPreview ({ { 60, 0, 1, 0.9f }, { 48, 0, 2, 0.6f, 2 } }, 4);
+        float pk = 0; bool finite = true;
+        for (int blk = 0; blk < 60; ++blk)
+        {
+            juce::MidiBuffer mb; q.processBlock (buf, mb);
+            pk = std::max (pk, buf.getMagnitude (0, 512));
+            for (int i = 0; i < 512; ++i) if (! std::isfinite (buf.getSample (0, i))) finite = false;
+        }
+        std::cout << Sounds::presets()[(size_t) pr].name << "=" << pk << " ";
+        if (pk < 0.01f || ! finite) { std::cout << "ЗВУК " << Sounds::presets()[(size_t) pr].name << " пик " << pk << "\n"; return 1; }
+    }
+    std::cout << "Все " << Sounds::numPresets() << " звуков работают\n";
+
+    // пауза FL останавливает прослушивание, Play продолжает
+    {
+        struct FakeHead : juce::AudioPlayHead
+        {
+            bool playing = true; double ppq = 0;
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo pi; pi.setIsPlaying (playing); pi.setPpqPosition (ppq); pi.setBpm (120.0);
+                return pi;
+            }
+        } head;
+        MelodyHelperProcessor q;
+        q.setRateAndBufferSizeDetails (48000, 512);
+        q.prepareToPlay (48000, 512);
+        q.setPlayHead (&head);
+        q.drumsOn.store (true);
+        q.startPreview ({ { 60, 0, 4, 0.9f } }, 4);
+        float pk1 = 0, pk2 = 0, pk3 = 0;
+        for (int blk = 0; blk < 40; ++blk) { juce::MidiBuffer mb; q.processBlock (buf, mb); head.ppq += 512 / 24000.0; pk1 = std::max (pk1, buf.getMagnitude (0, 512)); }
+        head.playing = false;
+        for (int blk = 0; blk < 120; ++blk) { juce::MidiBuffer mb; q.processBlock (buf, mb); if (blk > 80) pk2 = std::max (pk2, buf.getMagnitude (0, 512)); }
+        const bool paused = q.isPausedWithHost() && ! q.isPreviewing();
+        head.playing = true;
+        for (int blk = 0; blk < 20; ++blk) { juce::MidiBuffer mb; q.processBlock (buf, mb); head.ppq += 512 / 24000.0; pk3 = std::max (pk3, buf.getMagnitude (0, 512)); }
+        std::cout << "Транспорт: играет " << pk1 << ", пауза " << pk2 << " (флаг " << paused << "), снова " << pk3 << "\n";
+        if (pk1 < 0.01f || pk2 > 1e-4f || ! paused || pk3 < 0.01f || ! q.isPreviewing()) return 1;
+    }
+
     juce::MemoryBlock st; p.getStateInformation (st);
     MelodyHelperProcessor p2; p2.setStateInformation (st.getData(), (int) st.getSize());
     std::cout << "Состояние восстановлено: " << p2.getCapturedCount() << " нот\n";

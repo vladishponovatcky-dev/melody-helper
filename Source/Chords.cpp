@@ -162,7 +162,7 @@ NoteList toNotes (const ChordList& chords, int keyRoot, bool minor, float veloci
     NoteList out;
     for (auto& c : chords)
         for (int p : pitches (c, keyRoot, minor))
-            out.push_back ({ p, c.start, std::max (0.1, c.length - 0.02), velocity });
+            out.push_back ({ p, c.start, std::max (0.1, c.length - 0.02), velocity, 2 });
     return out;
 }
 }

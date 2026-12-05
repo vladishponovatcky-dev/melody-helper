@@ -11,13 +11,14 @@ class PianoRollView : public juce::Component
 public:
     void setNotes (const NoteList& n, double len) { notes = n; length = len; repaint(); }
     void setBarLength (double b) { barLen = b; repaint(); }
+    void setChordNotes (const NoteList& c) { chordNotes = c; repaint(); }
     std::function<juce::File()> makeMidiFile;
     void paint (juce::Graphics&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override { dragging = false; }
 
 private:
-    NoteList notes;
+    NoteList notes, chordNotes;
     double length = 4.0;
     double barLen = 4.0;
     bool dragging = false;
@@ -58,6 +59,12 @@ private:
     juce::Slider advSlider;
     juce::Label chordsTitle, advLeft, advRight;
     juce::TooltipWindow tooltips { this, 600 };
+    juce::Label soundTitle, melSoundLabel, chordSoundLabel, volLabel;
+    juce::ComboBox melSoundBox, chordSoundBox, kitBox;
+    juce::ToggleButton drumsToggle;
+    juce::Slider volSlider, drumLevelSlider;
+    std::unique_ptr<juce::SliderParameterAttachment> volAttach;
+    void updateDrumStyle();
 
     NoteList melody;
     Analysis analysis;
