@@ -1,0 +1,70 @@
+#include "../Source/PluginProcessor.h"
+#include "../Source/Analyzer.h"
+#include "../Source/Generator.h"
+#include <iostream>
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    // A-минор мелодия, 2 такта
+    NoteList m { {69,0,1,0.8f},{72,1,0.5f,0.8f},{71,1.5,0.5,0.8f},{69,2,1,0.8f},{64,3,1,0.8f},
+                 {65,4,0.5,0.8f},{64,4.5,0.5,0.8f},{62,5,1,0.8f},{64,6,2,0.8f} };
+    auto norm = Analyzer::normalise (m, 4);
+    auto a = Analyzer::analyse (norm, 4);
+    std::cout << a.summary << "\n";
+    int total = 0;
+    for (int g = 0; g < 6; ++g)
+    {
+        auto vs = Generator::makeVariants (norm, a, g, 42 + g);
+        std::cout << Generator::genreNames()[g] << ": " << vs.size() << " вариантов\n";
+        for (auto& v : vs)
+        {
+            if (v.notes.empty()) { std::cout << "  ПУСТО: " << v.title << "\n"; return 1; }
+            for (auto& n : v.notes)
+                if (n.start < 0 || n.start >= v.lengthBeats || n.length <= 0) { std::cout << "  ПЛОХАЯ НОТА в " << v.title << "\n"; return 1; }
+            if (g == 0) std::cout << "  [" << v.kind << "] " << v.title << " (" << v.notes.size() << ")\n";
+        }
+        std::cout << "  " << Generator::recommendBpm (a, g, 140) << "\n";
+        total += (int) vs.size();
+    }
+
+    // процессор: захват нот без хоста + прослушивание
+    MelodyHelperProcessor p;
+    p.setRateAndBufferSizeDetails (48000, 512);
+    p.prepareToPlay (48000, 512);
+    juce::AudioBuffer<float> buf (2, 512);
+    float peakPass = 0;
+    for (int blk = 0; blk < 200; ++blk)
+    {
+        juce::MidiBuffer midi;
+        if (blk % 20 == 0) midi.addEvent (juce::MidiMessage::noteOn (1, 60 + blk / 20, 0.9f), 10);
+        if (blk % 20 == 10) midi.addEvent (juce::MidiMessage::noteOff (1, 60 + blk / 20), 10);
+        p.processBlock (buf, midi);
+        peakPass = std::max (peakPass, buf.getMagnitude (0, 512));
+    }
+    auto cap = p.getCapturedNotes();
+    std::cout << "Захвачено: " << cap.size() << ", пик звука дорожки " << peakPass << "\n";
+    auto vs = Generator::makeVariants (norm, a, 1, 7);
+    p.startPreview (vs[0].notes, vs[0].lengthBeats);
+    float peak = 0;
+    for (int blk = 0; blk < 400; ++blk) { juce::MidiBuffer midi; p.processBlock (buf, midi); peak = std::max (peak, buf.getMagnitude (0, 512)); }
+    p.stopPreview();
+    float tail = 0;
+    for (int blk = 0; blk < 100; ++blk) { juce::MidiBuffer midi; p.processBlock (buf, midi); if (blk > 60) tail = std::max (tail, buf.getMagnitude (0, 512)); }
+    std::cout << "Пик прослушивания " << peak << ", хвост после стопа " << tail << "\n";
+
+    juce::MemoryBlock st; p.getStateInformation (st);
+    MelodyHelperProcessor p2; p2.setStateInformation (st.getData(), (int) st.getSize());
+    std::cout << "Состояние восстановлено: " << p2.getCapturedCount() << " нот\n";
+    if (auto* shotPath = std::getenv ("MH_SHOT"))
+    {
+        p2.genre.store (1);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p2.createEditor());
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+        juce::File f (shotPath); f.deleteFile();
+        juce::FileOutputStream os (f); juce::PNGImageFormat().writeImageToStream (img, os);
+    }
+    bool ok = total > 40 && cap.size() == 10 && peakPass > 0.01f && peak > 0.01f && tail < 1e-4f && p2.getCapturedCount() == 10;
+    std::cout << (ok ? "OK" : "FAIL") << "\n";
+    return ok ? 0 : 1;
+}

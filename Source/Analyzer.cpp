@@ -1,0 +1,129 @@
+#include "Analyzer.h"
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+juce::String noteName (int pitch)
+{
+    static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    return juce::String (names[((pitch % 12) + 12) % 12]) + juce::String (pitch / 12 - 1);
+}
+
+namespace Analyzer
+{
+NoteList normalise (const NoteList& raw, int beatsPerBar)
+{
+    if (raw.empty()) return {};
+
+    std::map<std::pair<int, long>, MNote> uniq;
+    for (auto n : raw)
+    {
+        if (n.length <= 0.01) n.length = 0.25;
+        auto key = std::make_pair (n.pitch, (long) std::lround (n.start * 48.0));
+        uniq[key] = n;
+    }
+
+    NoteList out;
+    for (auto& kv : uniq) out.push_back (kv.second);
+    std::sort (out.begin(), out.end(), [] (const MNote& a, const MNote& b) { return a.start < b.start; });
+
+    const double offset = std::floor (out.front().start / beatsPerBar) * beatsPerBar;
+    for (auto& n : out) n.start -= offset;
+
+    // не больше 16 тактов
+    const double maxLen = 16.0 * beatsPerBar;
+    out.erase (std::remove_if (out.begin(), out.end(), [maxLen] (const MNote& n) { return n.start >= maxLen; }), out.end());
+    for (auto& n : out) n.length = std::min (n.length, maxLen - n.start);
+    return out;
+}
+
+static double corr (const double* a, const double* b)
+{
+    double ma = 0, mb = 0;
+    for (int i = 0; i < 12; ++i) { ma += a[i]; mb += b[i]; }
+    ma /= 12; mb /= 12;
+    double num = 0, da = 0, db = 0;
+    for (int i = 0; i < 12; ++i)
+    {
+        num += (a[i] - ma) * (b[i] - mb);
+        da += (a[i] - ma) * (a[i] - ma);
+        db += (b[i] - mb) * (b[i] - mb);
+    }
+    return (da > 0 && db > 0) ? num / std::sqrt (da * db) : 0.0;
+}
+
+Analysis analyse (const NoteList& notes, int beatsPerBar)
+{
+    Analysis a;
+    a.beatsPerBar = beatsPerBar;
+    if (notes.empty()) return a;
+
+    // Крумханзль–Шмуклер: гистограмма классов высот с весом длительности
+    static const double majorP[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
+    static const double minorP[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+    double hist[12] = {};
+    for (auto& n : notes) hist[n.pitch % 12] += std::max (0.1, n.length);
+
+    double best = -2.0;
+    for (int root = 0; root < 12; ++root)
+    {
+        double rot[12];
+        for (int i = 0; i < 12; ++i) rot[i] = hist[(i + root) % 12];
+        // штраф за ноты вне лада (для коротких мелодий профиль ненадёжен)
+        static const int majS[7] = { 0, 2, 4, 5, 7, 9, 11 }, minS[7] = { 0, 2, 3, 5, 7, 8, 10 };
+        double total = 0, outMaj = 0, outMin = 0;
+        for (int i = 0; i < 12; ++i)
+        {
+            total += rot[i];
+            if (std::find (majS, majS + 7, i) == majS + 7) outMaj += rot[i];
+            if (std::find (minS, minS + 7, i) == minS + 7) outMin += rot[i];
+        }
+        total = std::max (total, 1e-9);
+        // тоника в конце/начале — небольшой бонус
+        const double tonicBonusMaj = 0.05 * ((notes.back().pitch % 12) == root) + 0.03 * ((notes.front().pitch % 12) == root);
+        const double cMaj = corr (rot, majorP) - 1.5 * outMaj / total + tonicBonusMaj;
+        const double cMin = corr (rot, minorP) - 1.5 * outMin / total + tonicBonusMaj;
+        if (cMaj > best) { best = cMaj; a.keyRoot = root; a.minor = false; }
+        if (cMin > best) { best = cMin; a.keyRoot = root; a.minor = true; }
+    }
+    a.scale = a.minor ? std::vector<int> { 0, 2, 3, 5, 7, 8, 10 } : std::vector<int> { 0, 2, 4, 5, 7, 9, 11 };
+
+    double end = 0, lenSum = 0;
+    int offBeat = 0;
+    a.lowest = 127; a.highest = 0;
+    for (auto& n : notes)
+    {
+        a.lowest = std::min (a.lowest, n.pitch);
+        a.highest = std::max (a.highest, n.pitch);
+        end = std::max (end, n.start + n.length);
+        lenSum += n.length;
+        const double frac = n.start - std::floor (n.start);
+        if (frac > 0.05 && std::abs (frac - 0.5) > 0.05 && frac < 0.95) ++offBeat; // 16-е вне восьмых
+    }
+    int weak = 0;
+    for (auto& n : notes)
+    {
+        const double frac = n.start - std::floor (n.start);
+        if (frac > 0.05 && frac < 0.95) ++weak;
+    }
+
+    a.bars = std::max (1, (int) std::ceil (end / beatsPerBar - 0.02));
+    a.lengthBeats = a.bars * beatsPerBar;
+    a.density = notes.size() / a.lengthBeats;
+    a.avgLength = lenSum / notes.size();
+    a.syncopation = (double) (weak + offBeat) / (2.0 * notes.size());
+    a.valid = true;
+
+    a.summary = RU ("Тональность: ") + keyName (a)
+              + RU (" · тактов: ") + juce::String (a.bars)
+              + RU (" · нот: ") + juce::String ((int) notes.size())
+              + RU (" · диапазон ") + noteName (a.lowest) + "–" + noteName (a.highest);
+    return a;
+}
+
+juce::String keyName (const Analysis& a)
+{
+    static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    return juce::String (names[a.keyRoot]) + (a.minor ? RU (" минор") : RU (" мажор"));
+}
+}
