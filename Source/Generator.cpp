@@ -1062,6 +1062,18 @@ juce::StringArray genreNames()
 }
 
 int genreFamily (int genre) { return genreAt (genre).family; }
+juce::String randomRhythm (int genre, juce::Random& r) { return pick (r, genreAt (genre).rhythms); }
+double genreDensity (int genre) { return genreAt (genre).density; }
+juce::String randomTip (int genre, juce::Random& r) { return pick (r, genreAt (genre).tips); }
+
+double judgeNotes (const NoteList& notes, const NoteList& original, const Analysis& a, int genre, juce::String& why)
+{
+    juce::Random r (1);
+    Ctx c { original, a, genreAt (genre), r, Scale { a.keyRoot, a.scale }, a.lengthBeats, a.beatsPerBar };
+    auto v = judge (notes, original, c);
+    why = v.why;
+    return juce::jlimit (0.05, 1.0, (v.score - 0.55) / 0.45);
+}
 
 juce::String genreTip (int genre, juce::int64 seed)
 {

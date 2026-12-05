@@ -1,26 +1,36 @@
-# Melody Helper: вставка выбранного варианта в открытый Piano Roll (паттерн)
-# Файл ставится автоматически плагином. Запуск: Piano Roll -> Tools -> Scripting -> Melody Helper
+# Melody Helper: insert the selected variant into the open Piano Roll pattern.
+# Installed automatically by the plugin. Run: Piano Roll -> Tools -> Scripting -> Melody Helper
 import flpianoroll as flp
 import json
+import os
 
-DATA_FILE = r"@DATA_FILE@"
+DATA_FILE = u"@DATA_FILE@"
+
+
+def _candidates():
+    yield DATA_FILE
+    try:
+        yield os.path.join(os.path.dirname(os.path.abspath(__file__)), "melody_helper_data.json")
+    except Exception:
+        pass
 
 
 def _load():
-    try:
-        with open(DATA_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return None
+    for path in _candidates():
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            continue
+    return None
 
 
 def createDialog():
     data = _load()
-    title = data.get("title", "") if data else ""
-    desc = ("Вариант: " + title) if data else "Нет варианта. В плагине выбери вариант и нажми «В паттерн FL»."
+    desc = "Variant ready. Choose what to insert." if data else "No variant found. In Melody Helper select a variant and press the FL pattern button."
     form = flp.ScriptDialog("Melody Helper", desc)
-    form.addInputCombo("Что вставить", ["Мелодия + аккорды", "Только мелодия", "Только аккорды"], 0)
-    form.addInputCombo("Режим", ["Заменить все ноты паттерна", "Добавить к существующим"], 0)
+    form.addInputCombo("Insert", ["Melody + chords", "Melody only", "Chords only"], 0)
+    form.addInputCombo("Mode", ["Replace all notes", "Add to existing notes"], 0)
     return form
 
 
@@ -28,10 +38,10 @@ def apply(form):
     data = _load()
     if not data:
         return
-    if form.getInputValue("Режим") == 0:
+    if form.getInputValue("Mode") == 0:
         flp.score.clear(True)
     ppq = flp.score.PPQ
-    what = form.getInputValue("Что вставить")
+    what = form.getInputValue("Insert")
     notes = []
     if what in (0, 1):
         notes += data.get("notes", [])

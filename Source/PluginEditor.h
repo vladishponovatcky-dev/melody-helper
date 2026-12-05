@@ -54,7 +54,7 @@ private:
     juce::TextEditor details;
     PianoRollView roll;
     ChordLane chordLane;
-    juce::TextButton chordGenBtn;
+    juce::TextButton chordGenBtn, arpBtn, melGenBtn;
     juce::ToggleButton chordsToggle;
     juce::Slider advSlider;
     juce::Label chordsTitle, advLeft, advRight;
@@ -78,6 +78,9 @@ private:
 
     void analyse();
     void generateChords();
+    void generateLines (bool arpeggio);
+    bool ensureAnalysis();
+    bool scratchMode = false;
     void chordsChanged();
     void restartPreview (bool keepPosition);
     NoteList withChords (const NoteList& n) const;

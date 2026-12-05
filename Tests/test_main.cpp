@@ -2,6 +2,7 @@
 #include "../Source/Analyzer.h"
 #include "../Source/Generator.h"
 #include "../Source/Chords.h"
+#include "../Source/LineGen.h"
 #include <iostream>
 
 int main()
@@ -63,6 +64,18 @@ int main()
             for (auto& c : ch) { tot += c.length; std::cout << Chords::name (c, a4.keyRoot, a4.minor) << "(" << Chords::roman (c, a4.keyRoot, a4.minor) << ") "; }
             std::cout << "\n";
             if (ch.size() != 4 || std::abs (tot - 16) > 1e-6) return 1;
+        }
+        auto chl = Chords::generate (m4, a4, 0.3, 9);
+        for (int g : { 0, 1, 2, 5 })
+        {
+            auto arps = LineGen::arpeggios (chl, a4, g, 11);
+            auto mels = LineGen::melodies (chl, a4, g, 12);
+            if (arps.size() < 5 || mels.size() < 5) { std::cout << "мало линий\n"; return 1; }
+            for (auto* vs : { &arps, &mels })
+                for (auto& v : *vs)
+                    for (auto& n : v.notes)
+                        if (n.start < 0 || n.start >= v.lengthBeats || n.length <= 0 || n.pitch < 30 || n.pitch > 110) { std::cout << "плохая нота в " << v.title << "\n"; return 1; }
+            if (g == 0) { std::cout << "Линии: " << arps[0].title << " (" << arps[0].notes.size() << "), " << mels[0].title << " " << (int) (mels[0].score * 100) << "% " << mels[0].why << "\n"; }
         }
         Chord c7 { 4, 1, 0, 4 };
         std::cout << "V7 в A миноре: " << Chords::name (c7, 9, true) << "; V7 в C мажоре: " << Chords::name (c7, 0, false) << "\n";

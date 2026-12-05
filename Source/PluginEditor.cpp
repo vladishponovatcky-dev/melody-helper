@@ -3,6 +3,7 @@
 #include "Generator.h"
 #include "BinaryData.h"
 #include "Chords.h"
+#include "LineGen.h"
 
 namespace
 {
@@ -17,6 +18,7 @@ juce::Colour kindColour (const juce::String& k)
 {
     if (k == RU ("Убрать")) return kindRemove;
     if (k == RU ("Добавить")) return kindAdd;
+    if (k == RU ("Новое")) return juce::Colour (0xff8e6ad8);
     return kindMove;
 }
 }
@@ -64,7 +66,7 @@ void PianoRollView::paint (juce::Graphics& g)
     }
     g.setColour (dim);
     g.setFont (12.0f);
-    g.drawText (RU ("Потяни отсюда в FL, чтобы вставить как MIDI"), getLocalBounds().reduced (6, 3),
+    g.drawText (RU ("Потяни отсюда в плейлист FL — появится новый паттерн"), getLocalBounds().reduced (6, 3),
                 juce::Justification::bottomRight);
 }
 
@@ -164,7 +166,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         chords.clear();
         proc.setChords ({});
         chordLane.setChords ({}, 4.0, 4.0, 0, false);
-        melody.clear(); variants.clear(); analysis = {}; selected = -1;
+        melody.clear(); variants.clear(); analysis = {}; selected = -1; scratchMode = false;
         proc.bars.store (0);
         list.updateContent(); roll.setNotes ({}, 4.0); details.clear();
         infoLabel.setText (RU ("Очищено. Запусти воспроизведение в FL — ноты дорожки запишутся."), juce::dontSendNotification);
@@ -188,19 +190,40 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     saveBtn.setButtonText (RU ("Сохранить .mid"));
     saveBtn.onClick = [this]
     {
-        if (selected < 0 || selected >= (int) variants.size()) return;
-        auto& v = variants[(size_t) selected];
+        const bool haveVariant = selected >= 0 && selected < (int) variants.size();
+        if (! haveVariant && melody.empty() && chords.empty())
+        {
+            statusLabel.setText (RU ("Нечего сохранять: сначала «Анализ» или «+ Мелодия»"), juce::dontSendNotification);
+            return;
+        }
         auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Melody Helper");
-        dir.createDirectory();
-        auto tmp = writeMidi (v.notes, v.lengthBeats, v.title);
-        auto dest = dir.getNonexistentChildFile (tmp.getFileNameWithoutExtension(), ".mid");
-        tmp.copyFileTo (dest);
+        if (! dir.createDirectory())
+        {
+            statusLabel.setText (RU ("Не удалось создать папку ") + dir.getFullPathName(), juce::dontSendNotification);
+            return;
+        }
+        const juce::String name = haveVariant ? variants[(size_t) selected].title : RU ("оригинал");
+        int saved = 0;
+        juce::File first;
+        if (haveVariant || ! melody.empty())
+        {
+            const auto& notes = haveVariant ? variants[(size_t) selected].notes : melody;
+            auto tmp = writeMidi (notes, analysis.lengthBeats, name);
+            first = dir.getNonexistentChildFile (tmp.getFileNameWithoutExtension(), ".mid");
+            if (tmp.copyFileTo (first)) ++saved;
+        }
         if (! chords.empty())
         {
-            auto ct = writeMidi (Chords::toNotes (chords, analysis.keyRoot, analysis.minor, 0.7f), analysis.lengthBeats, "chords");
-            ct.copyFileTo (dir.getNonexistentChildFile (dest.getFileNameWithoutExtension() + "_chords", ".mid"));
+            auto ct = writeMidi (Chords::toNotes (chords, analysis.keyRoot, analysis.minor, 0.7f), analysis.lengthBeats, name + "_chords");
+            auto dest = dir.getNonexistentChildFile (ct.getFileNameWithoutExtension(), ".mid");
+            if (ct.copyFileTo (dest)) { ++saved; if (! first.exists()) first = dest; }
         }
-        statusLabel.setText (RU ("Сохранено (мелодия + аккорды): ") + dir.getFullPathName(), juce::dontSendNotification);
+        if (saved > 0)
+        {
+            statusLabel.setText (RU ("Сохранено файлов: ") + juce::String (saved) + " → " + dir.getFullPathName(), juce::dontSendNotification);
+            first.revealToUser(); // открыть папку в проводнике
+        }
+        else statusLabel.setText (RU ("Ошибка записи в ") + dir.getFullPathName(), juce::dontSendNotification);
     };
     sendBtn.setButtonText (RU ("В паттерн FL"));
     sendBtn.setTooltip (RU ("Подготовить вариант для вставки в паттерн через Piano Roll → Tools → Scripting → Melody Helper"));
@@ -250,7 +273,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     drumLevelSlider.setTooltip (RU ("Громкость ударных"));
     drumLevelSlider.onValueChange = [this] { proc.drumLevel.store ((float) drumLevelSlider.getValue()); };
     volSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    volSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
+    volSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 20);
     volSlider.setColour (juce::Slider::textBoxTextColourId, textCol);
     volSlider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     volAttach = std::make_unique<juce::SliderParameterAttachment> (*proc.volume, volSlider);
@@ -266,6 +289,12 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     chordGenBtn.setButtonText (RU ("Сгенерировать"));
     chordGenBtn.setTooltip (RU ("Новые аккорды под мелодию в текущей тональности"));
     chordGenBtn.onClick = [this] { seed = juce::Random::getSystemRandom().nextInt64(); generateChords(); };
+    arpBtn.setButtonText (RU ("+ Арпеджио"));
+    arpBtn.setTooltip (RU ("Сгенерировать арпеджио по аккордам (появятся вверху списка)"));
+    arpBtn.onClick = [this] { seed = juce::Random::getSystemRandom().nextInt64(); generateLines (true); };
+    melGenBtn.setButtonText (RU ("+ Мелодия"));
+    melGenBtn.setTooltip (RU ("Сочинить новые мелодии по аккордам (работает и без записанной мелодии)"));
+    melGenBtn.onClick = [this] { seed = juce::Random::getSystemRandom().nextInt64(); generateLines (false); };
     chordsToggle.setButtonText (RU ("Аккорды"));
     chordsToggle.setTooltip (RU ("Включить/выключить аккорды при прослушивании"));
     chordsToggle.setToggleState (proc.chordsInPreview.load(), juce::dontSendNotification);
@@ -287,7 +316,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     chordLane.onAudition = [this] (const std::vector<int>& pitches, bool on) { proc.auditionNotes (pitches, on); };
     addAndMakeVisible (chordLane);
 
-    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn, &sendBtn, &plusBtn, &minusBtn, &chordGenBtn })
+    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn, &sendBtn, &plusBtn, &minusBtn, &chordGenBtn, &arpBtn, &melGenBtn })
         addAndMakeVisible (b);
     analyseBtn.setColour (juce::TextButton::buttonColourId, accent);
     analyseBtn.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
@@ -369,16 +398,16 @@ void MelodyHelperEditor::resized()
     auto row3 = r.removeFromTop (30);
     soundTitle.setBounds (row3.removeFromLeft (48));
     melodyToggle.setBounds (row3.removeFromLeft (92));
-    melSoundBox.setBounds (row3.removeFromLeft (140).reduced (2));
+    melSoundBox.setBounds (row3.removeFromLeft (128).reduced (2));
     row3.removeFromLeft (8);
     chordsToggle.setBounds (row3.removeFromLeft (92));
-    chordSoundBox.setBounds (row3.removeFromLeft (140).reduced (2));
+    chordSoundBox.setBounds (row3.removeFromLeft (128).reduced (2));
     row3.removeFromLeft (8);
     drumsToggle.setBounds (row3.removeFromLeft (92));
-    kitBox.setBounds (row3.removeFromLeft (120).reduced (2));
-    drumLevelSlider.setBounds (row3.removeFromLeft (70));
+    kitBox.setBounds (row3.removeFromLeft (112).reduced (2));
+    drumLevelSlider.setBounds (row3.removeFromLeft (60));
     row3.removeFromLeft (6);
-    volLabel.setBounds (row3.removeFromLeft (72));
+    volLabel.setBounds (row3.removeFromLeft (66));
     volSlider.setBounds (row3.reduced (0, 3));
 
     r.removeFromTop (4);
@@ -405,6 +434,8 @@ void MelodyHelperEditor::resized()
     chordsTitle.setBounds (chordBar.removeFromLeft (80));
     chordGenBtn.setBounds (chordBar.removeFromLeft (130).reduced (1));
     chordBar.removeFromLeft (8);
+    arpBtn.setBounds (chordBar.removeFromLeft (115).reduced (1));
+    melGenBtn.setBounds (chordBar.removeFromLeft (110).reduced (1));
     advRight.setBounds (chordBar.removeFromRight (60));
     advSlider.setBounds (chordBar.removeFromRight (140));
     advLeft.setBounds (chordBar.removeFromRight (70));
@@ -460,6 +491,50 @@ void MelodyHelperEditor::restartPreview (bool keepPosition)
         proc.startPreview (withChords (variants[(size_t) playing].notes), variants[(size_t) playing].lengthBeats, keepPosition);
 }
 
+bool MelodyHelperEditor::ensureAnalysis()
+{
+    if (analysis.valid) return true;
+    // мелодии нет — создаём пустую фразу в выбранной тональности
+    scratchMode = true;
+    const double bar = barLength();
+    if (proc.bars.load() <= 0) proc.bars.store (4);
+    const int k = proc.keyChoice.load();
+    Analysis a;
+    Analyzer::setKey (a, k > 0 ? (k - 1) % 12 : 9, k > 0 ? k > 12 : true);
+    a.beatsPerBar = bar;
+    a.bars = proc.bars.load();
+    a.lengthBeats = a.bars * bar;
+    a.density = 0; a.center = 69; a.valid = true;
+    a.manualKey = k > 0;
+    analysis = a;
+    roll.setBarLength (bar);
+    proc.setBarLength (bar);
+    roll.setNotes ({}, a.lengthBeats);
+    barsLabel.setText (juce::String (a.bars) + RU ("\nтакт."), juce::dontSendNotification);
+    infoLabel.setText (RU ("Без записанной мелодии · тональность: ") + Analyzer::keyName (a)
+                       + RU (" · тактов: ") + juce::String (a.bars), juce::dontSendNotification);
+    updateBpmText();
+    return true;
+}
+
+void MelodyHelperEditor::generateLines (bool arpeggio)
+{
+    ensureAnalysis();
+    if (chords.empty()) generateChords();
+    auto lines = arpeggio ? LineGen::arpeggios (chords, analysis, proc.genre.load(), seed)
+                          : LineGen::melodies (chords, analysis, proc.genre.load(), seed);
+    if (lines.empty()) return;
+    // убираем прошлые сгенерированные линии того же типа
+    const juce::String src = lines.front().source;
+    variants.erase (std::remove_if (variants.begin(), variants.end(), [&] (const Variant& v) { return v.source == src; }), variants.end());
+    variants.insert (variants.begin(), lines.begin(), lines.end());
+    list.updateContent();
+    list.selectRow (0);
+    list.scrollToEnsureRowIsOnscreen (0);
+    showVariant (0);
+    playSelected();
+}
+
 void MelodyHelperEditor::generateChords()
 {
     if (! analysis.valid) return;
@@ -491,6 +566,15 @@ void MelodyHelperEditor::analyse()
     proc.setBarLength (bar);
     NoteList raw = Analyzer::normalise (proc.getCapturedNotes(), bar);
     const Analysis detected = Analyzer::analyse (raw, bar);
+    if (! detected.valid && scratchMode)
+    {
+        analysis = {};
+        melody.clear();
+        ensureAnalysis();
+        generateChords();
+        return;
+    }
+    if (detected.valid) scratchMode = false;
     if (! detected.valid)
     {
         melody.clear(); variants.clear(); list.updateContent();
@@ -638,7 +722,7 @@ void MelodyHelperEditor::sendToFL()
     const bool haveVariant = selected >= 0 && selected < (int) variants.size();
     if (! haveVariant && melody.empty())
     {
-        statusLabel.setText (RU ("Сначала выбери вариант"), juce::dontSendNotification);
+        statusLabel.setText (RU ("Сначала «Анализ» или «+ Мелодия», потом выбери вариант"), juce::dontSendNotification);
         return;
     }
     const NoteList& notes = haveVariant ? variants[(size_t) selected].notes : melody;
@@ -676,16 +760,37 @@ void MelodyHelperEditor::sendToFL()
     root->setProperty ("chords", carr);
     dataFile.replaceWithText (juce::JSON::toString (juce::var (root)), false, false, "\n");
 
-    // ставим/обновляем скрипт в папку скриптов Piano Roll
+    // ставим/обновляем скрипт в папку скриптов Piano Roll.
+    // Путь к данным пишем в виде \uXXXX — скрипт остаётся чистым ASCII (кириллица в имени пользователя не ломает его)
     auto scriptDir = docs.getChildFile ("Image-Line/FL Studio/Settings/Piano roll scripts");
     scriptDir.createDirectory();
+    juce::String escaped;
+    for (auto c : dataFile.getFullPathName())
+    {
+        if (c == '\\') escaped << "\\\\";
+        else if (c < 128) escaped << juce::String::charToString (c);
+        else escaped << "\\u" << juce::String::toHexString ((int) c).paddedLeft ('0', 4);
+    }
     juce::String script = juce::String::fromUTF8 (BinaryData::MelodyHelper_pyscript_in, BinaryData::MelodyHelper_pyscript_inSize)
-                              .replace ("@DATA_FILE@", dataFile.getFullPathName());
-    const bool ok = scriptDir.getChildFile ("Melody Helper.pyscript").replaceWithText (script, false, false, "\n");
+                              .replace ("@DATA_FILE@", escaped);
+    const auto scriptFile = scriptDir.getChildFile ("Melody Helper.pyscript");
+    const bool ok = scriptFile.replaceWithText (script, false, false, "\n");
+    // копия данных рядом со скриптом — запасной путь
+    scriptDir.getChildFile ("melody_helper_data.json").replaceWithText (dataFile.loadFileAsString(), false, false, "\n");
 
-    statusLabel.setText (ok ? RU ("Готово: открой Piano Roll нужного паттерна → Tools → Scripting → Melody Helper")
-                            : RU ("Не удалось записать скрипт в папку FL"),
+    statusLabel.setText (ok ? RU ("Готово к вставке: «") + title + RU ("» — шаги в окне подсказки")
+                            : RU ("Не удалось записать скрипт: ") + scriptFile.getFullPathName(),
                          juce::dontSendNotification);
+    if (ok)
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, RU ("Вставка в паттерн FL"),
+            RU ("Плагин VST не может сам создавать паттерны в FL — это делает скрипт Piano Roll (уже установлен).\n\n"
+                "1. В FL нажми F4 — выберется новый пустой паттерн (или выбери нужный).\n"
+                "2. Открой Piano Roll канала, куда вставить (например, этот Melody Helper или любой синт).\n"
+                "3. В Piano Roll: меню (стрелка слева вверху) → Tools → Scripting → Melody Helper.\n"
+                "4. Выбери «Мелодия + аккорды» / «Только мелодия» / «Только аккорды» и нажми Accept.\n\n"
+                "Паттерн появится в списке паттернов — перетащи его на дорожку плейлиста.\n"
+                "Быстрее: просто перетащи мини piano roll из плагина прямо в плейлист — FL сам создаст новый паттерн."),
+            "OK", this);
 }
 
 // ---- MIDI-файлы ----
