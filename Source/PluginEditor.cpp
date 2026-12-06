@@ -117,7 +117,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.10", juce::dontSendNotification);
+    versionLabel.setText ("0.11", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -337,6 +337,9 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     sendBtn.setButtonText (RU ("В паттерн FL"));
     sendBtn.setTooltip (RU ("Подготовить вариант для вставки в паттерн через Piano Roll → Tools → Scripting → Melody Helper"));
     sendBtn.onClick = [this] { sendToFL(); };
+    exportBtn.setButtonText (RU ("В проект"));
+    exportBtn.setTooltip (RU ("Сохранить пресеты своих синтов (.vstpreset) и MIDI мелодии и аккордов — чтобы открыть тот же синт с теми же настройками отдельным каналом в FL"));
+    exportBtn.onClick = [this] { exportToProject(); };
     // ---- звук ----
     soundTitle.setText (RU ("Звук"), juce::dontSendNotification);
     setupLabel (soundTitle, 13.0f, textCol);
@@ -469,10 +472,12 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         chordLane.mouseWheelMove (e.getEventRelativeTo (&chordLane), w);
     };
 
-    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn, &sendBtn, &plusBtn, &minusBtn, &chordGenBtn, &arpBtn, &melGenBtn })
+    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &origBtn, &stopBtn, &saveBtn, &sendBtn, &exportBtn, &plusBtn, &minusBtn, &chordGenBtn, &arpBtn, &melGenBtn })
         addAndMakeVisible (b);
     Theme::setStyle (analyseBtn, "primary");
     Theme::setColour (analyseBtn, Theme::ideasCol);
+    Theme::setStyle (exportBtn, "primary");
+    Theme::setColour (exportBtn, Theme::soundCol);
     Theme::setStyle (sendBtn, "primary");
     Theme::setColour (sendBtn, Theme::chordCol);
     Theme::setStyle (chordGenBtn, "primary");
@@ -845,6 +850,8 @@ void MelodyHelperEditor::resized()
     auto rh = rc.removeFromTop (30);
     rollTitle.setBounds (rh.removeFromLeft (170));
     sendBtn.setBounds (rh.removeFromRight (124));
+    rh.removeFromRight (6);
+    exportBtn.setBounds (rh.removeFromRight (104));
     rh.removeFromRight (6);
     saveBtn.setBounds (rh.removeFromRight (124));
     rh.removeFromRight (12);
@@ -1515,6 +1522,74 @@ void MelodyHelperEditor::sendToFL()
                 "Паттерн появится в списке паттернов — перетащи его на дорожку плейлиста.\n"
                 "Быстрее: просто перетащи мини piano roll из плагина прямо в плейлист — FL сам создаст новый паттерн."),
             "OK", this);
+}
+
+// ---- «В проект»: тот же синт с теми же настройками + MIDI ----
+void MelodyHelperEditor::exportToProject()
+{
+    const bool haveVariant = selected >= 0 && selected < (int) variants.size();
+    const auto& mel = haveVariant ? variants[(size_t) selected].notes : melody;
+    const double len = haveVariant ? variants[(size_t) selected].lengthBeats : analysis.lengthBeats;
+    if (mel.empty() && chords.empty())
+    {
+        statusLabel.setText (RU ("Нечего переносить: сначала «Анализ», «+ Мелодия» или голос"), juce::dontSendNotification);
+        return;
+    }
+    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                   .getChildFile ("Melody Helper").getChildFile (RU ("В проект"))
+                   .getChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"));
+    if (! dir.createDirectory())
+    {
+        statusLabel.setText (RU ("Не удалось создать папку ") + dir.getFullPathName(), juce::dontSendNotification);
+        return;
+    }
+
+    juce::StringArray steps;
+    int presets = 0, mids = 0;
+    auto part = [&] (const juce::String& title, bool external, SynthSlot& slot, const NoteList& notes, double lenBeats)
+    {
+        if (notes.empty()) return;
+        auto tmp = writeMidi (notes, lenBeats, title);
+        juce::String midName = title + ".mid";
+        if (tmp.copyFileTo (dir.getChildFile (midName))) ++mids;
+        if (external && slot.isActive())
+        {
+            const auto synth = juce::File::createLegalFileName (slot.getName());
+            const auto mb = slot.getPreset();
+            if (mb.getSize() > 0)
+            {
+                const auto presetName = title + " - " + synth + ".vstpreset";
+                dir.getChildFile (presetName).replaceWithData (mb.getData(), mb.getSize());
+                // копия в стандартную папку пресетов VST3 — её видят многие синты и хосты
+                auto std3 = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("VST3 Presets");
+                auto vendor = juce::File::createLegalFileName (slot.getVendor());
+                std3 = (vendor.isNotEmpty() ? std3.getChildFile (vendor) : std3).getChildFile (synth);
+                if (std3.createDirectory())
+                    std3.getChildFile ("Melody Helper - " + title + ".vstpreset").replaceWithData (mb.getData(), mb.getSize());
+                ++presets;
+                steps.add (title + ": " + RU ("добавь в Channel Rack синт «") + slot.getName()
+                           + RU ("», перетащи на его окно файл «") + presetName
+                           + RU ("» (или: меню пресетов синта → Load preset). Потом перетащи «") + midName
+                           + RU ("» на этот канал в Piano roll или в плейлист."));
+                return;
+            }
+        }
+        steps.add (title + RU (": перетащи «") + midName + RU ("» в плейлист или на любой канал FL (звук встроенный — он остаётся в Melody Helper)."));
+    };
+    part (RU ("Мелодия"), proc.melExternal.load(), proc.melSlot, mel, len);
+    if (! chords.empty())
+        part (RU ("Аккорды"), proc.chordExternal.load(), proc.chordSlot,
+              Chords::toNotes (chords, analysis.keyRoot, analysis.minor, 0.7f), analysis.lengthBeats);
+
+    juce::String help = RU ("Как перенести в проект FL\n\n");
+    for (int i = 0; i < steps.size(); ++i) help << juce::String (i + 1) << ". " << steps[i] << "\n\n";
+    help << RU ("Если FL не принял .vstpreset: копия лежит в Документы\\VST3 Presets — открой её из браузера пресетов самого синта.");
+    dir.getChildFile (RU ("Как перенести.txt")).replaceWithText (help);
+
+    statusLabel.setText (RU ("В проект: пресетов ") + juce::String (presets) + ", MIDI " + juce::String (mids)
+                         + " → " + dir.getFullPathName(), juce::dontSendNotification);
+    dir.startAsProcess();   // открыть папку в проводнике
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, RU ("В проект"), help, "OK", this);
 }
 
 // ---- MIDI-файлы ----

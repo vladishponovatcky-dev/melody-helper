@@ -53,7 +53,7 @@ private:
     juce::Label barsLabel;
     juce::TextButton plusBtn, minusBtn;
     juce::ToggleButton recordToggle, passToggle;
-    juce::TextButton clearBtn, analyseBtn, shuffleBtn, origBtn, stopBtn, saveBtn, sendBtn;
+    juce::TextButton clearBtn, analyseBtn, shuffleBtn, origBtn, stopBtn, saveBtn, sendBtn, exportBtn;
     juce::ListBox list;
     juce::TextEditor details;
     PianoRollView roll;
@@ -124,6 +124,7 @@ private:
     double barLength() const;
     void changeBars (int delta);
     void sendToFL();
+    void exportToProject();   // «В проект»: пресеты своих синтов + MIDI в папку
     void regenerate();
     void showVariant (int index);
     void playSelected();

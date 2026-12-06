@@ -89,6 +89,10 @@ int main()
             pk = std::max (pk, out.getMagnitude (0, 512));
         }
         auto st = slot.saveState ("melSynth");
+        auto preset = slot.getPreset();
+        const bool presetOk = preset.getSize() > 48 && juce::String::fromUTF8 ((const char*) preset.getData(), 4) == "VST3";
+        std::cout << "Пресет .vstpreset: " << (int) preset.getSize() << " байт, ok " << presetOk << "\n";
+        if (! presetOk) return 1;
         SynthSlot slot2; slot2.prepare (48000, 512);
         if (st) slot2.restoreState (*st);
         std::cout << "Свой синт: загружен " << loaded << " (" << slot.getName() << ") " << err << ", звук " << pk

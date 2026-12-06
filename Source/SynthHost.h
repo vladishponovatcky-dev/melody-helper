@@ -52,6 +52,9 @@ public:
     juce::AudioPluginInstance* getInstance() { return inst.get(); }
     std::unique_ptr<juce::XmlElement> saveState (const juce::String& tag);
     void restoreState (const juce::XmlElement& e);
+    // пресет VST3 (.vstpreset) с текущими настройками синта — для переноса в проект FL
+    juce::MemoryBlock getPreset();
+    juce::String getVendor() const { return desc.manufacturerName; }
     std::function<void()> onChanged;   // загружен/выгружен другой синт (окно обновит список)
     std::function<void()> beforeUnload; // закрыть окно синта до его удаления
 

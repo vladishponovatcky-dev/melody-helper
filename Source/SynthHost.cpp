@@ -197,6 +197,19 @@ std::unique_ptr<juce::XmlElement> SynthSlot::saveState (const juce::String& tag)
     return e;
 }
 
+juce::MemoryBlock SynthSlot::getPreset()
+{
+    const juce::ScopedLock sl (lock);
+    if (inst == nullptr) return {};
+    struct Visitor : juce::ExtensionsVisitor
+    {
+        juce::MemoryBlock mb;
+        void visitVST3Client (const VST3Client& c) override { mb = c.getPreset(); }
+    } v;
+    inst->getExtensions (v);
+    return v.mb;
+}
+
 void SynthSlot::restoreState (const juce::XmlElement& e)
 {
     juce::PluginDescription d;
