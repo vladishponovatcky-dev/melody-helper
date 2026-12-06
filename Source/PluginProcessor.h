@@ -7,6 +7,9 @@
 #include "Chords.h"
 
 #include "Sounds.h"
+#include "VoiceRecorder.h"
+#include "VoiceToMidi.h"
+#include "Link.h"
 
 // Всё, что видно в окне: живёт в процессоре, чтобы не терялось при закрытии окна и сохранялось в проекте
 struct EditorSession
@@ -25,11 +28,11 @@ struct EditorSession
     bool darkTheme = false;
 };
 
-class MelodyHelperProcessor : public juce::AudioProcessor
+class MelodyHelperProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     MelodyHelperProcessor();
-    ~MelodyHelperProcessor() override = default;
+    ~MelodyHelperProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -76,7 +79,7 @@ public:
     std::atomic<bool> recording { true };
     std::atomic<bool> passThrough { true };   // озвучивать ноты дорожки встроенным синтом
     std::atomic<int> genre { 0 };
-    std::atomic<int> source { 0 };           // 0 MIDI, 1 аудио, 2 проект
+    std::atomic<int> source { 0 };           // 0 MIDI дорожки, 1 голос через Voice Mic (канал FL), 2 микрофон напрямую
     std::atomic<int> meterIndex { -1 };      // -1 = как в проекте, иначе индекс в списке размеров
     std::atomic<int> bars { 0 };             // 0 = как у записанной мелодии
     std::atomic<int> keyChoice { 0 };        // 0 = как в мелодии, 1..12 мажор C..B, 13..24 минор C..B
@@ -93,6 +96,25 @@ public:
     bool isPausedWithHost() const { return armed.load(); }
     void setBarLength (double b) { barLenForDrums.store (b); }
     std::atomic<float> adventurous { 0.3f };
+    // ---- голос → MIDI ----
+    enum VoiceState { VoiceIdle = 0, VoiceWaiting = 1, VoiceRecording = 2, VoiceDone = 3, VoiceBusy = 4 };
+    void voiceStart();                       // из окна
+    void voiceStop();
+    int getVoiceState() const { return voiceState.load(); }
+    float getVoiceLevel() const;
+    float getVoicePitchHz() const;           // текущая высота во время записи (Гц, 0 = нет тона)
+    bool isVoiceMicConnected() const { return micAlive; }
+    juce::String voiceMessage;               // последнее сообщение для окна
+    std::atomic<int> voiceTakes { 0 };       // растёт после каждого распознанного дубля
+    std::atomic<int> voiceGrid { 2 };        // 0 1/4, 1 1/8, 2 1/16, 3 1/32, 4 без выравнивания
+    std::atomic<float> voiceStrength { 1.0f };
+    std::atomic<bool> voiceSnap { true };
+    void retranscribe();                     // пересчитать последний дубль с новыми настройками
+    bool hasVoiceTake() const { return lastTake.valid(); }
+    MicInput& getMic() { return mic; }
+    juce::String openMic();
+    std::unique_ptr<juce::XmlElement> micState;
+
     EditorSession session;   // только из потока сообщений
     std::atomic<int> sessionLoads { 0 };   // растёт, когда FL загрузил состояние (окно перерисует всё)
 
@@ -129,6 +151,22 @@ private:
     juce::MidiMessageCollector uiMidi;
     juce::SpinLock chordLock;
     ChordList chords;
+
+    // голос
+    vlink::Link link;
+    MicInput mic;
+    VoiceRecorder rec;
+    std::vector<float> micTmp;
+    std::atomic<int> voiceState { VoiceIdle };
+    std::atomic<int> voiceRequest { 0 };     // 1 старт, 2 стоп
+    double voiceLastPpq = -1.0;
+    juce::int64 lastHeartbeat = -1; int heartbeatStill = 0; bool micAlive = false;
+    VoiceRecorder::Take lastTake;
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
+    bool transcribing = false;
+    void timerCallback() override;
+    void voiceAudio (int numSamples, bool playing, double ppq, double bpm);
+    void launchTranscription (VoiceRecorder::Take take);
 
     void writeSession (juce::XmlElement&) const;
     void readSession (const juce::XmlElement&);

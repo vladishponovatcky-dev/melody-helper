@@ -17,6 +17,202 @@ MelodyHelperProcessor::MelodyHelperProcessor()
     pendingStart.fill (-1.0);
     captured.reserve (4096);
     previewNotes.reserve (4096);
+    micTmp.assign (1 << 16, 0.0f);
+    link.open();
+    startTimerHz (10);
+}
+
+MelodyHelperProcessor::~MelodyHelperProcessor()
+{
+    alive->store (false);
+    stopTimer();
+    if (link.header != nullptr && link.header->owner.load() == vlink::MelodyHelper) link.header->armed.store (0);
+    mic.close();
+}
+
+// ================= Голос → MIDI =================
+void MelodyHelperProcessor::voiceStart()
+{
+    const int src = source.load();
+    if (src == 1)
+    {
+        if (! link.open()) { voiceMessage = juce::String::fromUTF8 ("Нет общего буфера Voice Mic"); return; }
+        auto* h = link.header;
+        if (h->armed.load() != 0 && h->owner.load() != vlink::MelodyHelper)
+        {
+            voiceMessage = juce::String::fromUTF8 ("Voice Mic сейчас записывает для Voice Synth — подожди");
+            voiceState = VoiceBusy;
+            return;
+        }
+        if (! micAlive) voiceMessage = juce::String::fromUTF8 ("Voice Mic не отвечает: поставь его на канал микшера с микрофоном");
+    }
+    else if (src == 2)
+    {
+        if (! mic.isOpen())
+        {
+            const auto err = openMic();
+            if (err.isNotEmpty()) { voiceMessage = err; return; }
+        }
+        rec.allocate();
+    }
+    else return;
+    voiceRequest = 1;
+}
+
+void MelodyHelperProcessor::voiceStop() { voiceRequest = 2; }
+
+juce::String MelodyHelperProcessor::openMic()
+{
+    auto err = mic.open (micState.get());
+    if (err.isEmpty()) micState = mic.saveState();
+    return err.isEmpty() ? juce::String() : juce::String::fromUTF8 ("Микрофон: ") + err;
+}
+
+float MelodyHelperProcessor::getVoiceLevel() const
+{
+    if (source.load() == 1) return link.header != nullptr ? link.header->level.load() : 0.0f;
+    return rec.getLevel();
+}
+
+float MelodyHelperProcessor::getVoicePitchHz() const
+{
+    if (voiceState.load() != VoiceRecording) return 0.0f;
+    if (source.load() == 2) return rec.livePitchHz();
+    auto* h = link.header;
+    if (h == nullptr) return 0.0f;
+    const double sr = h->sampleRate.load();
+    const int win = (int) (sr * 0.045);
+    const auto c = h->count.load();
+    if (c < win || h->owner.load() != vlink::MelodyHelper) return 0.0f;
+    std::vector<float> tmp (link.data + c - win, link.data + c);
+    return VoiceToMidi::pitchOf (tmp.data(), win, sr);
+}
+
+// аудиопоток: старт/стоп дубля по транспорту FL
+void MelodyHelperProcessor::voiceAudio (int numSamples, bool playing, double ppq, double bpm)
+{
+    const int src = source.load();
+    const int req = voiceRequest.exchange (0);
+    auto* h = link.header;
+    if (src == 1 && h != nullptr)
+    {
+        auto arm = [&]
+        {
+            h->armed.store (0);
+            h->count.store (0);
+            h->owner.store (vlink::MelodyHelper);
+            h->armed.store (1);
+            voiceLastPpq = ppq;
+            voiceState = VoiceRecording;
+        };
+        if (req == 1) { if (playing) arm(); else voiceState = VoiceWaiting; }
+        if (req == 2)
+        {
+            if (voiceState.load() == VoiceRecording) { h->armed.store (0); voiceState = VoiceDone; }
+            else if (voiceState.load() == VoiceWaiting) voiceState = VoiceIdle;
+        }
+        const int st = voiceState.load();
+        if (st == VoiceWaiting && playing) arm();
+        else if (st == VoiceRecording)
+        {
+            // FL остановлен, петля вернулась к началу или буфер полон — дубль готов
+            if (! playing || ppq < voiceLastPpq - 0.05 || h->count.load() >= vlink::kCapacity || h->owner.load() != vlink::MelodyHelper)
+            {
+                if (h->owner.load() == vlink::MelodyHelper) h->armed.store (0);
+                voiceState = VoiceDone;
+            }
+            voiceLastPpq = ppq;
+        }
+    }
+    else if (src == 2)
+    {
+        if (req == 1) { rec.start(); voiceState = VoiceRecording; }
+        if (req == 2) rec.stop();
+        const double msr = mic.getSampleRate();
+        const int want = juce::jlimit (0, (int) micTmp.size(), (int) std::ceil (numSamples * msr / juce::jmax (1.0, getSampleRate())) + 64);
+        const int got = mic.isOpen() ? mic.pull (micTmp.data(), want) : 0;
+        if (got > 0) rec.process (micTmp.data(), got, msr, playing, ppq, bpm);
+        if (voiceState.load() == VoiceRecording && rec.getState() == VoiceRecorder::Done) voiceState = VoiceDone;
+    }
+}
+
+void MelodyHelperProcessor::timerCallback()
+{
+    // Voice Mic подключён, если его счётчик растёт
+    if (link.header != nullptr)
+    {
+        const auto hb = link.header->heartbeat.load();
+        if (hb != lastHeartbeat) { lastHeartbeat = hb; heartbeatStill = 0; micAlive = true; }
+        else if (++heartbeatStill > 10) micAlive = false;
+    }
+    if (voiceState.load() == VoiceBusy && link.header != nullptr && link.header->armed.load() == 0) voiceState = VoiceIdle;
+    if (voiceState.load() != VoiceDone || transcribing) return;
+
+    VoiceRecorder::Take take;
+    if (source.load() == 2) take = rec.takeResult();
+    else if (auto* h = link.header)
+    {
+        const double sr = h->sampleRate.load() > 0 ? h->sampleRate.load() : 44100.0;
+        const auto count = (int) juce::jmin<juce::int64> (h->count.load(), vlink::kCapacity);
+        const int d = juce::jmax (1, (int) std::lround (sr / 16000.0));
+        take.sr = sr / d;
+        take.x.resize ((size_t) (count / d));
+        for (size_t i = 0; i < take.x.size(); ++i)
+        {
+            float acc = 0.0f;
+            for (int k = 0; k < d; ++k) acc += link.data[i * (size_t) d + (size_t) k];
+            take.x[i] = acc / (float) d;
+        }
+        const bool synced = h->playing.load() != 0 && h->startPpq.load() >= 0.0;
+        const double bpmT = h->bpm.load() > 0 ? h->bpm.load() : (hostBpm.load() > 0 ? hostBpm.load() : 120.0);
+        take.cps.push_back ({ 0, synced ? h->startPpq.load() : 0.0, bpmT });
+        take.synced = synced;
+    }
+    voiceState = VoiceIdle;
+    if (! take.valid())
+    {
+        voiceMessage = juce::String::fromUTF8 ("Голос не записался: проверь, что Voice Mic стоит на канале с микрофоном и есть сигнал");
+        return;
+    }
+    lastTake = take;
+    launchTranscription (std::move (take));
+}
+
+void MelodyHelperProcessor::launchTranscription (VoiceRecorder::Take take)
+{
+    static const double grids[] = { 1.0, 0.5, 0.25, 0.125, 0.0 };
+    VoiceToMidi::Settings st;
+    st.grid = grids[juce::jlimit (0, 4, voiceGrid.load())];
+    st.strength = voiceStrength.load();
+    st.snapToScale = voiceSnap.load();
+    st.keyChoice = keyChoice.load();
+    transcribing = true;
+    voiceMessage = juce::String::fromUTF8 ("Распознаю голос…");
+    auto flag = alive;
+    juce::Thread::launch ([this, flag, take = std::move (take), st]
+    {
+        auto res = VoiceToMidi::transcribe (take.x.data(), (int) take.x.size(), take.sr,
+                                            [&take] (double sec) { return take.secToPpq (sec); }, st);
+        juce::MessageManager::callAsync ([this, flag, res]
+        {
+            if (! flag->load()) return;
+            transcribing = false;
+            if (res.notes.empty())
+            {
+                voiceMessage = juce::String::fromUTF8 ("В записи не нашлось нот — спой громче или ближе к микрофону");
+                return;
+            }
+            setCapturedNotes (res.notes);
+            voiceMessage = juce::String::fromUTF8 ("С голоса: ") + juce::String ((int) res.notes.size())
+                           + juce::String::fromUTF8 (" нот, выровнено по сетке");
+            ++voiceTakes;
+        });
+    });
+}
+
+void MelodyHelperProcessor::retranscribe()
+{
+    if (lastTake.valid() && ! transcribing) launchTranscription (lastTake);
 }
 
 bool MelodyHelperProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -85,6 +281,7 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         previewOn.store (true);
     }
     wasPlaying = playing;
+    voiceAudio (numSamples, playing, ppq, bpm);
 
     const bool preview = previewOn.load();
 
@@ -383,6 +580,10 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
         e->setAttribute ("l", n.length);
         e->setAttribute ("v", (double) n.velocity);
     }
+    xml.setAttribute ("voiceGrid", voiceGrid.load());
+    xml.setAttribute ("voiceStrength", (double) voiceStrength.load());
+    xml.setAttribute ("voiceSnap", voiceSnap.load());
+    if (micState != nullptr) xml.addChildElement (new juce::XmlElement (*micState));
     writeSession (xml);
     copyXmlToBinary (xml, dest);
 }
@@ -418,6 +619,10 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
             notes.push_back ({ e->getIntAttribute ("p"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l"),
                                (float) e->getDoubleAttribute ("v", 0.8) });
         setCapturedNotes (notes);
+        voiceGrid.store (juce::jlimit (0, 4, xml->getIntAttribute ("voiceGrid", 2)));
+        voiceStrength.store ((float) xml->getDoubleAttribute ("voiceStrength", 1.0));
+        voiceSnap.store (xml->getBoolAttribute ("voiceSnap", true));
+        if (auto* m = xml->getChildByName ("DEVICESETUP")) micState = std::make_unique<juce::XmlElement> (*m);
         readSession (*xml);
     }
 }

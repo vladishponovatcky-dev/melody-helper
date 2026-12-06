@@ -653,10 +653,10 @@ std::optional<Variant> arpeggio (Ctx& c)
         int rootDeg = c.sc.degree (main->pitch) - (c.r.nextBool() ? 0 : 2);
         for (int s = 0; s < steps; ++s)
         {
-            const juce::juce_wchar ch = pat[s % 16];
+            const juce::juce_wchar ch = pat[s % juce::jmax (1, pat.length())];
             if (ch < '0' || ch > '9') continue;
             int len = 1;
-            while (s + len < steps && pat[(s + len) % 16] == '.') ++len;
+            while (s + len < steps && pat[(s + len) % juce::jmax (1, pat.length())] == '.') ++len;
             out.push_back ({ c.sc.pitch (rootDeg + (int) (ch - '0')), bar * c.bpb + s * step,
                              std::min (len, 4) * step * 0.9, 0.75f });
         }

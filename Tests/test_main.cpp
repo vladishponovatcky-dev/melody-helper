@@ -3,11 +3,105 @@
 #include "../Source/Generator.h"
 #include "../Source/Chords.h"
 #include "../Source/LineGen.h"
+#include "../Source/VoiceToMidi.h"
 #include <iostream>
+
+struct Sung { int midi; double startBeat, lenBeat; float cents; double jitter; };
+static const Sung sung[] = { {57,0,1,-30,0.04}, {60,1,0.5,25,-0.03}, {59,1.5,0.5,-20,0.05}, {57,2,1,15,0.02},
+                             {52,3,1,-35,-0.04}, {53,4,0.5,40,0.03}, {52,4.5,0.5,-10,0.0}, {50,5,1,20,-0.05}, {52,6,2,-15,0.03} };
+// синтетическое «пение» при 120 BPM: гармоники, вибрато, неточный строй и ритм, шум
+static std::vector<float> sing (double sr)
+{
+    std::vector<float> x ((size_t) (sr * 4.5), 0.0f);
+    juce::Random rnd (7);
+    for (auto& n : sung)
+    {
+        const double t0 = n.startBeat * 0.5 + n.jitter, t1 = (n.startBeat + n.lenBeat) * 0.5 - 0.06 + n.jitter * 0.5;
+        const double f = 440.0 * std::pow (2.0, (n.midi + n.cents / 100.0 - 69) / 12.0);
+        double ph = 0;
+        for (int i = (int) (t0 * sr); i < (int) (t1 * sr) && i < (int) x.size(); ++i)
+        {
+            const double tt = i / sr - t0;
+            const double env = std::min (1.0, tt / 0.03) * std::min (1.0, (t1 - i / sr) / 0.03);
+            ph += 2 * juce::MathConstants<double>::pi * f * (1.0 + 0.012 * std::sin (2 * 3.14159 * 5.5 * tt)) / sr;
+            x[(size_t) i] += (float) (env * 0.3 * (std::sin (ph) + 0.5 * std::sin (2 * ph) + 0.25 * std::sin (3 * ph)));
+        }
+    }
+    for (auto& v : x) v += (rnd.nextFloat() - 0.5f) * 0.01f;
+    return x;
+}
 
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
+    // ---- голос → MIDI ----
+    {
+        const double sr = 16000, bpm = 120;
+        auto x = sing (sr);
+        VoiceToMidi::Settings vs;
+        auto r = VoiceToMidi::transcribe (x.data(), (int) x.size(), sr, [bpm] (double sec) { return sec * bpm / 60.0; }, vs);
+        std::cout << "Голос: нот " << r.notes.size() << ", тональность " << r.keyRoot << (r.minor ? "m" : "") << ":";
+        for (auto& n : r.notes) std::cout << " " << n.pitch << "@" << n.start << "/" << n.length;
+        std::cout << "\n";
+        int good = 0;
+        for (auto& sgn : sung)
+            for (auto& n : r.notes)
+                if (n.pitch == sgn.midi && std::abs (n.start - sgn.startBeat) < 1e-6) { ++good; break; }
+        if (r.notes.size() != 9 || good < 8) { std::cout << "ГОЛОС: распознано верно " << good << " из 9\n"; return 1; }
+        std::cout << "Голос: верно " << good << " из 9\n";
+    }
+    // ---- голос через общий плагин Voice Mic (имитация его работы через общий буфер) ----
+    {
+        struct Head : juce::AudioPlayHead
+        {
+            bool playing = false; double ppq = 8.0;
+            juce::Optional<PositionInfo> getPosition() const override
+            {
+                PositionInfo pi; pi.setIsPlaying (playing); pi.setPpqPosition (ppq); pi.setBpm (120.0);
+                return pi;
+            }
+        } head;
+        vlink::Link mic; mic.open();
+        MelodyHelperProcessor q;
+        q.setRateAndBufferSizeDetails (48000, 512);
+        q.prepareToPlay (48000, 512);
+        q.setPlayHead (&head);
+        q.source.store (1);
+        q.voiceStart();
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer mb;
+        q.processBlock (b, mb);
+        const bool waiting = q.getVoiceState() == MelodyHelperProcessor::VoiceWaiting;
+        auto voice = sing (48000);
+        head.playing = true;
+        size_t pos = 0;
+        while (pos + 512 <= voice.size())
+        {
+            mb.clear(); q.processBlock (b, mb);                 // Melody Helper (инструмент)
+            auto* h = mic.header;                              // Voice Mic (эффект на канале)
+            h->heartbeat.fetch_add (1);
+            if (h->armed.load() && h->owner.load() == vlink::MelodyHelper)
+            {
+                const auto c0 = h->count.load();
+                if (c0 == 0) { h->sampleRate.store (48000.0); h->startPpq.store (head.ppq); h->bpm.store (120.0); h->playing.store (1); }
+                for (int i = 0; i < 512; ++i) mic.data[c0 + i] = voice[pos + (size_t) i];
+                h->count.store (c0 + 512);
+            }
+            pos += 512; head.ppq += 512 / 24000.0;
+        }
+        head.playing = false;
+        mb.clear(); q.processBlock (b, mb);
+        const bool done = q.getVoiceState() == MelodyHelperProcessor::VoiceDone;
+        for (int t = 0; t < 40 && q.voiceTakes.load() == 0; ++t) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        auto got = Analyzer::normalise (q.getCapturedNotes(), 4.0);
+        int good = 0;
+        for (auto& sgn : sung)
+            for (auto& n : got)
+                if (n.pitch == sgn.midi && std::abs (n.start - sgn.startBeat) < 1e-6) { ++good; break; }
+        std::cout << "Voice Mic → Melody Helper: ждал Play " << waiting << ", дубль " << done << ", нот " << got.size()
+                  << ", верно " << good << " из 9 (" << q.voiceMessage << ")\n";
+        if (! waiting || ! done || good < 8) return 1;
+    }
     // A-минор мелодия, 2 такта
     NoteList m { {69,0,1,0.8f},{72,1,0.5f,0.8f},{71,1.5,0.5,0.8f},{69,2,1,0.8f},{64,3,1,0.8f},
                  {65,4,0.5,0.8f},{64,4.5,0.5,0.8f},{62,5,1,0.8f},{64,6,2,0.8f} };

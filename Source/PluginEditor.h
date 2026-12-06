@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "ChordLane.h"
 #include "Theme.h"
@@ -83,6 +84,20 @@ private:
     int lastHostNum = 4, lastHostDen = 4;
     int lastSessionLoads = 0;
     juce::TextButton themeBtn;
+    // голос
+    juce::TextButton recBtn, micBtn, prevGenre, nextGenre;
+    juce::ComboBox voiceGridBox;
+    juce::Slider voiceStrength;
+    juce::ToggleButton voiceSnap;
+    juce::Label voiceStatus;
+    juce::Label advLabel, strengthLabel, drumLabel;
+    juce::Rectangle<int> voiceNoteRect, meterRect;
+    int lastVoiceTakes = 0, slowTick = 0;
+    struct Module { juce::Rectangle<int> r; juce::String title; juce::Colour c; };
+    std::vector<Module> modules;
+    juce::Rectangle<int> genreDisplay, rollCard, listCard, detailsCard;
+    void updateVoiceUi();
+    void showMicSetup();
     juce::Label variantsTitle, rollTitle, detailsTitle, versionLabel;
     std::vector<juce::Rectangle<int>> cards;
     void restoreFromSession();
