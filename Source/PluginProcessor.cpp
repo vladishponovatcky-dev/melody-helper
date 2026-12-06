@@ -96,8 +96,11 @@ void MelodyHelperProcessor::voiceAudio (int numSamples, bool playing, double ppq
     auto* h = link.header;
     if (src == 1 && h != nullptr)
     {
+        // Voice Synth сейчас пишет через тот же Voice Mic — не перебивать его дубль, ждём
+        auto busyOther = [&] { return h->armed.load() == 1 && h->owner.load() == vlink::VoiceSynth; };
         auto arm = [&]
         {
+            if (busyOther()) { voiceState = VoiceWaiting; return; }
             h->armed.store (0);
             h->count.store (0);
             h->owner.store (vlink::MelodyHelper);
@@ -108,7 +111,11 @@ void MelodyHelperProcessor::voiceAudio (int numSamples, bool playing, double ppq
         if (req == 1) { if (playing) arm(); else voiceState = VoiceWaiting; }
         if (req == 2)
         {
-            if (voiceState.load() == VoiceRecording) { h->armed.store (0); voiceState = VoiceDone; }
+            if (voiceState.load() == VoiceRecording)
+            {
+                if (h->owner.load() == vlink::MelodyHelper) h->armed.store (0);
+                voiceState = VoiceDone;
+            }
             else if (voiceState.load() == VoiceWaiting) voiceState = VoiceIdle;
         }
         const int st = voiceState.load();

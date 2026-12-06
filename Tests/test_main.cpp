@@ -152,6 +152,30 @@ int main()
         std::cout << "Voice Mic → Melody Helper: ждал Play " << waiting << ", дубль " << done << ", нот " << got.size()
                   << ", верно " << good << " из 9 (" << q.voiceMessage << ")\n";
         if (! waiting || ! done || good < 8) return 1;
+        // Voice Synth пишет через тот же Voice Mic — Melody Helper не должен перебить его дубль
+        {
+            auto* h = mic.header;
+            h->armed.store (0);
+            MelodyHelperProcessor w;
+            w.setRateAndBufferSizeDetails (48000, 512);
+            w.prepareToPlay (48000, 512);
+            head.playing = false;
+            w.setPlayHead (&head);
+            w.source.store (1);
+            w.voiceStart();                       // ждёт Play в FL
+            { juce::MidiBuffer mb2; w.processBlock (b, mb2); }
+            h->owner.store (vlink::VoiceSynth); h->count.store (1234); h->armed.store (1);   // тем временем пишет Voice Synth
+            head.playing = true;
+            for (int blk = 0; blk < 5; ++blk) { juce::MidiBuffer mb2; w.processBlock (b, mb2); }
+            const bool untouched = h->owner.load() == vlink::VoiceSynth && h->count.load() == 1234 && h->armed.load() == 1
+                                   && w.getVoiceState() == MelodyHelperProcessor::VoiceWaiting;
+            w.voiceStop();
+            { juce::MidiBuffer mb2; w.processBlock (b, mb2); }
+            const bool stillArmed = h->armed.load() == 1 && h->owner.load() == vlink::VoiceSynth;
+            std::cout << "Запись Voice Synth не перебита: " << untouched << ", стоп не трогает чужое: " << stillArmed << "\n";
+            h->armed.store (0);
+            if (! untouched || ! stillArmed) return 1;
+        }
     }
     // A-минор мелодия, 2 такта
     NoteList m { {69,0,1,0.8f},{72,1,0.5f,0.8f},{71,1.5,0.5,0.8f},{69,2,1,0.8f},{64,3,1,0.8f},
