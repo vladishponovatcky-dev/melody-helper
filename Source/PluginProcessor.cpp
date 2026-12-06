@@ -281,6 +281,7 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     {
         armed.store (false);
         previewReset.store (true);
+        previewChase.store (true);
         previewOn.store (true);
     }
     wasPlaying = playing;
@@ -433,6 +434,19 @@ void MelodyHelperProcessor::renderPreview (juce::MidiBuffer& out, int numSamples
     if (expectedNextBeat >= 0.0 && std::abs (b0 - expectedNextBeat) > 0.02 && std::abs (b0 - expectedNextBeat) < L - 0.02)
         stopAllPreviewNotes (out, 0);
 
+    // старт посреди фразы (FL уже играет): сразу берём ноты, которые сейчас должны звучать,
+    // иначе первые доли — тишина и кажется, что кнопка не сработала
+    if (previewChase.exchange (false) && b0 > 1e-4)
+        for (auto& n : previewNotes)
+        {
+            const int ch = n.channel == 2 ? 2 : 1;
+            if (n.start < b0 - 1e-6 && n.start + n.length > b0 + 0.06 && ! previewSounding[(size_t) ch][(size_t) n.pitch])
+            {
+                out.addEvent (juce::MidiMessage::noteOn (ch, n.pitch, juce::jlimit (0.05f, 1.0f, n.velocity)), 0);
+                previewSounding[(size_t) ch][(size_t) n.pitch] = true;
+            }
+        }
+
     auto emit = [&] (double from, double to, double offsetBeats)
     {
         auto toSample = [&] (double b) { return juce::jlimit (0, numSamples - 1, (int) ((b - from + offsetBeats) * spb)); };
@@ -525,6 +539,7 @@ void MelodyHelperProcessor::startPreview (const NoteList& notes, double lengthBe
     armed.store (false);
     if (keepPosition && previewOn.load()) previewStopNotes.store (true);
     else previewReset.store (true);
+    previewChase.store (true);
     previewOn.store (true);
 }
 
@@ -713,6 +728,7 @@ void MelodyHelperProcessor::writeSession (juce::XmlElement& xml) const
     e->setAttribute ("seed", juce::String (s.seed));
     e->setAttribute ("scratch", s.scratchMode);
     e->setAttribute ("info", s.info);
+    e->setAttribute ("moodView", s.moodView);
     writeNotes (*e, "melody", s.melody);
     for (auto& v : s.variants)
     {
@@ -725,7 +741,14 @@ void MelodyHelperProcessor::writeSession (juce::XmlElement& xml) const
         ve->setAttribute ("why", v.why);
         ve->setAttribute ("score", v.score);
         ve->setAttribute ("len", v.lengthBeats);
+        ve->setAttribute ("mood", v.mood);
         writeNotes (*ve, "notes", v.notes);
+        for (auto& c : v.chords)
+        {
+            auto* ce = ve->createNewChildElement ("chord");
+            ce->setAttribute ("d", c.degree); ce->setAttribute ("t", c.type);
+            ce->setAttribute ("s", c.start); ce->setAttribute ("l", c.length);
+        }
     }
 }
 
@@ -756,6 +779,7 @@ void MelodyHelperProcessor::readSession (const juce::XmlElement& xml)
             s.seed = e->getStringAttribute ("seed", "1").getLargeIntValue();
             s.scratchMode = e->getBoolAttribute ("scratch");
             s.info = e->getStringAttribute ("info");
+            s.moodView = e->getIntAttribute ("moodView", -1);
             s.melody = readNotes (e->getChildByName ("melody"));
             for (auto* ve : e->getChildWithTagNameIterator ("variant"))
             {
@@ -769,6 +793,10 @@ void MelodyHelperProcessor::readSession (const juce::XmlElement& xml)
                 v.score = ve->getDoubleAttribute ("score");
                 v.lengthBeats = ve->getDoubleAttribute ("len", a.lengthBeats);
                 v.notes = readNotes (ve->getChildByName ("notes"));
+                v.mood = ve->getIntAttribute ("mood", -1);
+                for (auto* ce : ve->getChildWithTagNameIterator ("chord"))
+                    v.chords.push_back ({ ce->getIntAttribute ("d"), ce->getIntAttribute ("t"),
+                                         ce->getDoubleAttribute ("s"), ce->getDoubleAttribute ("l", 4.0) });
                 s.variants.push_back (std::move (v));
             }
             if (s.selected >= (int) s.variants.size()) s.selected = -1;

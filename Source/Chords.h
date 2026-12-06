@@ -1,15 +1,6 @@
 #pragma once
 #include "MelodyTypes.h"
 
-struct Chord
-{
-    int degree = 0;      // ступень лада 0..6
-    int type = 0;        // 0 трезвучие, 1 септаккорд, 2 sus2, 3 sus4, 4 add9
-    double start = 0.0;  // в четвертях
-    double length = 4.0;
-};
-
-using ChordList = std::vector<Chord>;
 
 namespace Chords
 {

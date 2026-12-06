@@ -5,6 +5,7 @@
 #include "../Source/LineGen.h"
 #include "../Source/VoiceToMidi.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/Moods.h"
 #include <iostream>
 
 struct Sung { int midi; double startBeat, lenBeat; float cents; double jitter; };
@@ -299,6 +300,18 @@ int main()
         for (int blk = 0; blk < 20; ++blk) { juce::MidiBuffer mb; q.processBlock (buf, mb); head.ppq += 512 / 24000.0; pk3 = std::max (pk3, buf.getMagnitude (0, 512)); }
         std::cout << "Транспорт: играет " << pk1 << ", пауза " << pk2 << " (флаг " << paused << "), снова " << pk3 << "\n";
         if (pk1 < 0.01f || pk2 > 0.01f || ! paused || pk3 < 0.01f || ! q.isPreviewing()) return 1;
+        // «Оригинал» нажали, когда FL уже играет с середины длинной ноты — звук должен пойти сразу
+        MelodyHelperProcessor c;
+        c.setRateAndBufferSizeDetails (48000, 512);
+        c.prepareToPlay (48000, 512);
+        head.playing = true; head.ppq = 9.5;    // 9.5 mod 4 = 1.5 — внутри ноты 0…4
+        c.setPlayHead (&head);
+        for (int blk = 0; blk < 4; ++blk) { juce::MidiBuffer mb; c.processBlock (buf, mb); head.ppq += 512 / 24000.0; }
+        c.startPreview ({ { 60, 0, 4, 0.9f } }, 4);
+        float pkc = 0;
+        for (int blk = 0; blk < 10; ++blk) { juce::MidiBuffer mb; c.processBlock (buf, mb); head.ppq += 512 / 24000.0; pkc = std::max (pkc, buf.getMagnitude (0, 512)); }
+        std::cout << "Старт посреди ноты: звук " << pkc << "\n";
+        if (pkc < 0.01f) return 1;
     }
 
     juce::MemoryBlock st; p.getStateInformation (st);
@@ -370,6 +383,54 @@ int main()
                 for (size_t k = 0; ! inChanged && k < ib.size(); ++k) inChanged = ib[k].pitch != ia[k].pitch || std::abs (ib[k].start - ia[k].start) > 1e-6;
                 std::cout << "Обновить участок: снаружи без изменений " << outSame << ", внутри новое " << inChanged << ", нот " << ia.size() << "\n";
                 if (! outSame || ! inChanged || ia.empty()) return 1;
+            }
+            // «+ Аккорды» в ИДЕЯХ и разделы настроений A…H
+            {
+                juce::TextButton* ideas = nullptr;
+                std::vector<juce::ToggleButton*> letters;
+                juce::ListBox* lb = nullptr;
+                for (auto* c : ed->getChildren())
+                {
+                    if (auto* b = dynamic_cast<juce::TextButton*> (c)) if (b->getButtonText() == juce::String::fromUTF8 ("Аккорды")) ideas = b;
+                    if (auto* t = dynamic_cast<juce::ToggleButton*> (c)) if (t->getButtonText().length() == 1) letters.push_back (t);
+                    if (auto* l = dynamic_cast<juce::ListBox*> (c)) lb = l;
+                }
+                if (ideas == nullptr || letters.size() != (size_t) Moods::count || lb == nullptr) { std::cout << "нет кнопок настроений/аккордов\n"; return 1; }
+                ideas->onClick();
+                auto& vs = z.session.variants;
+                const bool chordOk = ! vs.empty() && ! vs[0].chords.empty() && z.session.selected == 0
+                                     && z.session.chords.size() == vs[0].chords.size() && vs[0].kind == juce::String::fromUTF8 ("Аккорды");
+                int nIdeas = 0; for (auto& v : vs) if (! v.chords.empty() && v.mood < 0) ++nIdeas;
+                std::cout << "Идеи аккордов: " << nIdeas << " (" << (vs.empty() ? juce::String() : vs[0].title) << "), встали на дорожку " << chordOk << "\n";
+                if (! chordOk || nIdeas < 4) return 1;
+                double meanP[Moods::count] = {}; double nNotes[Moods::count] = {};
+                for (int m = 0; m < Moods::count; ++m)
+                {
+                    letters[(size_t) m]->onClick();
+                    int cnt = 0, tot = 0; double sum = 0;
+                    for (auto& v : vs) if (v.mood == m) { ++cnt; for (auto& n : v.notes) { sum += n.pitch; ++tot; } }
+                    if (z.session.moodView != m || cnt < 4 || lb->getListBoxModel()->getNumRows() != cnt) { std::cout << "Настроение " << m << ": вариантов " << cnt << "\n"; return 1; }
+                    meanP[m] = sum / juce::jmax (1, tot); nNotes[m] = tot / (double) cnt;
+                }
+                std::cout << "Настроения: весёлое " << meanP[0] << " / тёмное " << meanP[5] << " (высота), энергичное " << nNotes[2] << " / спокойное " << nNotes[3] << " (нот)\n";
+                if (meanP[0] <= meanP[5] || nNotes[2] <= nNotes[3]) return 1;
+                // клик по варианту раздела «Грустное» — встают его аккорды
+                letters[1]->onClick();
+                auto src = juce::Desktop::getInstance().getMainMouseSource();
+                juce::MouseEvent me (src, {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, lb, lb, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false);
+                lb->getListBoxModel()->listBoxItemClicked (1, me);
+                const int si = z.session.selected;
+                const bool moodPick = si >= 0 && vs[(size_t) si].mood == 1 && z.session.chords.size() == vs[(size_t) si].chords.size()
+                                      && z.session.chords[0].degree == vs[(size_t) si].chords[0].degree;
+                std::cout << "Выбор в разделе «Грустное»: " << moodPick << "\n";
+                if (! moodPick) return 1;
+                // состояние раздела переживает сохранение проекта
+                juce::MemoryBlock ms2; z.getStateInformation (ms2);
+                MelodyHelperProcessor z2; z2.setStateInformation (ms2.getData(), (int) ms2.getSize());
+                const bool moodSaved = z2.session.moodView == 1 && z2.session.variants.size() == vs.size()
+                                       && ! z2.session.variants[(size_t) si].chords.empty() && z2.session.variants[(size_t) si].mood == 1;
+                std::cout << "Раздел сохранён в проекте: " << moodSaved << "\n";
+                if (! moodSaved) return 1;
             }
             if (auto* shotPath = std::getenv ("MH_SHOT"))
             {

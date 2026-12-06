@@ -34,6 +34,16 @@ struct Analysis
     juce::String summary;
 };
 
+struct Chord
+{
+    int degree = 0;      // ступень лада 0..6
+    int type = 0;        // 0 трезвучие, 1 септаккорд, 2 sus2, 3 sus4, 4 add9
+    double start = 0.0;  // в четвертях
+    double length = 4.0;
+};
+
+using ChordList = std::vector<Chord>;
+
 struct Variant
 {
     juce::String title;
@@ -45,6 +55,8 @@ struct Variant
     double score = 0.0;       // 0..1, оценка «критика»
     NoteList notes;
     double lengthBeats = 4.0;
+    int mood = -1;            // -1 обычные варианты, 0.. — раздел настроения (A, B, C…)
+    ChordList chords;         // свои аккорды варианта (идеи аккордов, настроения); пусто — не трогать
 };
 
 juce::String noteName (int pitch);

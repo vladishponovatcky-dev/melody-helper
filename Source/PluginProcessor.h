@@ -26,6 +26,7 @@ struct EditorSession
     int chordKeyRoot = -1; bool chordKeyMinor = false; double chordLen = 0;
     juce::String info, details, status;
     int listScroll = 0;
+    int moodView = -1;      // открытый раздел настроения (-1 — обычные варианты)
     bool darkTheme = false;
 };
 
@@ -154,6 +155,7 @@ private:
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<int> hostNum { 4 }, hostDen { 4 };
     std::atomic<bool> previewStopNotes { false };
+    std::atomic<bool> previewChase { false };   // старт с середины фразы: сразу взять уже идущие ноты
     juce::MidiMessageCollector uiMidi;
     juce::SpinLock chordLock;
     ChordList chords;

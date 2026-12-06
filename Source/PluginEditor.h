@@ -4,6 +4,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "ChordLane.h"
+#include "Moods.h"
 #include "Theme.h"
 
 // Мини piano roll: показывает ноты, из него можно перетащить вариант в FL как .mid
@@ -58,7 +59,7 @@ private:
     juce::TextEditor details;
     PianoRollView roll;
     ChordLane chordLane;
-    juce::TextButton chordGenBtn, arpBtn, melGenBtn;
+    juce::TextButton chordGenBtn, arpBtn, melGenBtn, chordIdeasBtn;
     juce::ToggleButton chordsToggle;
     juce::Slider advSlider;
     juce::Label chordsTitle, advLeft, advRight;
@@ -131,7 +132,20 @@ private:
     void updateBpmText();
     juce::File writeMidi (const NoteList& notes, double lengthBeats, const juce::String& name);
 
-    int getNumRows() override { return (int) variants.size(); }
+    // разделы настроений A, B, C… — список показывает только варианты открытого раздела
+    int& moodView = ses.moodView;
+    std::array<juce::ToggleButton, Moods::count> moodBtns;
+    std::vector<int> rows;                 // строка списка → индекс в variants
+    void rebuildRows();
+    int rowOf (int index) const;
+    void setMoodView (int mood);
+    void generateMood (int mood);
+    void generateChordIdeas();
+    void selectInList (int index);
+    void activateVariant (int index);   // клик по варианту: аккорды (если свои) + показать + играть
+    void updateMoodUi();
+
+    int getNumRows() override { rebuildRows(); return (int) rows.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selectedRow) override;
     void listBoxItemClicked (int row, const juce::MouseEvent&) override;
     void timerCallback() override;
