@@ -235,6 +235,9 @@ void MelodyHelperProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     reverb.setParameters (rp);
     reverb.reset();
     SampleLibrary::get(); // загрузить сэмплы заранее
+    extBuffer.setSize (2, juce::jmax (samplesPerBlock, 4096));
+    melSlot.prepare (sampleRate, juce::jmax (samplesPerBlock, 512));
+    chordSlot.prepare (sampleRate, juce::jmax (samplesPerBlock, 512));
     gainSmooth.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
 }
 
@@ -361,12 +364,21 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     buffer.clear();
     instBuffer.setSize (2, numSamples, false, false, true); // без перевыделения, если хватает
     instBuffer.clear();
-    melodySynth.renderNextBlock (instBuffer, melMidi, 0, numSamples);
-    chordSynth.renderNextBlock (instBuffer, chordMidi, 0, numSamples);
+    const bool melExt = melExternal.load() && melSlot.isActive(), chExt = chordExternal.load() && chordSlot.isActive();
+    melodySynth.renderNextBlock (instBuffer, melExt ? juce::MidiBuffer() : melMidi, 0, numSamples);
+    chordSynth.renderNextBlock (instBuffer, chExt ? juce::MidiBuffer() : chordMidi, 0, numSamples);
+    // свои синты: свой звук и свои эффекты, без нашего ревербератора
+    extBuffer.setSize (2, numSamples, false, false, true);
+    extBuffer.clear();
+    if (melExt) melSlot.process (extBuffer, melMidi, numSamples, getPlayHead());
+    if (chExt) chordSlot.process (extBuffer, chordMidi, numSamples, getPlayHead());
     reverb.processStereo (instBuffer.getWritePointer (0), instBuffer.getWritePointer (1), numSamples);
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         buffer.addFrom (ch, 0, instBuffer, juce::jmin (ch, 1), 0, numSamples, buffer.getNumChannels() == 1 ? 0.5f : 1.0f);
     if (buffer.getNumChannels() == 1) buffer.addFrom (0, 0, instBuffer, 1, 0, numSamples, 0.5f);
+    if (melExt || chExt)
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            buffer.addFrom (ch, 0, extBuffer, juce::jmin (ch, 1), 0, numSamples, buffer.getNumChannels() == 1 ? 0.5f : 1.0f);
 
     // ударные — с точностью до сэмпла
     {
@@ -374,8 +386,11 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         const int kit = drumKit.load();
         const float dg = drumLevel.load();
         int pos = 0;
+        const int mask = drumMask.load();
         for (auto& h : drumHits)
         {
+            const int bit = h.second == DrumMachine::Kick ? 1 : h.second == DrumMachine::Snare ? 2 : h.second == DrumMachine::Clap ? 4 : 8;
+            if ((mask & bit) == 0) continue;
             if (h.first > pos) { drums.render (buffer, pos, h.first - pos, dg); pos = h.first; }
             drums.trigger (h.second, h.second == DrumMachine::HatClosed ? 0.6f : 1.0f, kit);
         }
@@ -580,6 +595,11 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
         e->setAttribute ("l", n.length);
         e->setAttribute ("v", (double) n.velocity);
     }
+    xml.setAttribute ("drumMask", drumMask.load());
+    xml.setAttribute ("melExternal", melExternal.load());
+    xml.setAttribute ("chordExternal", chordExternal.load());
+    if (auto e = melSlot.saveState ("melSynth")) xml.addChildElement (e.release());
+    if (auto e = chordSlot.saveState ("chordSynth")) xml.addChildElement (e.release());
     xml.setAttribute ("voiceGrid", voiceGrid.load());
     xml.setAttribute ("voiceStrength", (double) voiceStrength.load());
     xml.setAttribute ("voiceSnap", voiceSnap.load());
@@ -619,6 +639,12 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
             notes.push_back ({ e->getIntAttribute ("p"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l"),
                                (float) e->getDoubleAttribute ("v", 0.8) });
         setCapturedNotes (notes);
+        drumMask.store (xml->getIntAttribute ("drumMask", 0xF) & 0xF);
+        drumKit.store (juce::jlimit (0, Sounds::drumKitNames().size() - 1, drumKit.load()));
+        melExternal.store (xml->getBoolAttribute ("melExternal", false));
+        chordExternal.store (xml->getBoolAttribute ("chordExternal", false));
+        if (auto* e = xml->getChildByName ("melSynth")) melSlot.restoreState (*e);
+        if (auto* e = xml->getChildByName ("chordSynth")) chordSlot.restoreState (*e);
         voiceGrid.store (juce::jlimit (0, 4, xml->getIntAttribute ("voiceGrid", 2)));
         voiceStrength.store ((float) xml->getDoubleAttribute ("voiceStrength", 1.0));
         voiceSnap.store (xml->getBoolAttribute ("voiceSnap", true));

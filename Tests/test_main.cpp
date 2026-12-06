@@ -51,6 +51,51 @@ int main()
         if (r.notes.size() != 9 || good < 8) { std::cout << "ГОЛОС: распознано верно " << good << " из 9\n"; return 1; }
         std::cout << "Голос: верно " << good << " из 9\n";
     }
+    // ---- новые наборы ударных: каждая часть звучит ----
+    {
+        const auto kits = Sounds::drumKitNames();
+        for (int k = 4; k < kits.size(); ++k)
+            for (int piece = 0; piece < DrumMachine::NumPieces; ++piece)
+            {
+                DrumMachine dm; dm.prepare (48000);
+                dm.trigger (piece, 1.0f, k);
+                juce::AudioBuffer<float> b (2, 4800); b.clear();
+                dm.render (b, 0, 4800, 1.0f);
+                if (b.getMagnitude (0, 4800) < 0.05f) { std::cout << "УДАРНЫЕ: тихо " << kits[k] << " часть " << piece << "\n"; return 1; }
+            }
+        std::cout << "Ударные: наборов " << kits.size() << ", все части звучат\n";
+    }
+
+    // ---- свой синт (VST3) внутри: грузим собранный Melody Helper.vst3 как «чужой» синт ----
+    if (auto* vst = std::getenv ("MH_TEST_VST3"))
+    {
+        juce::OwnedArray<juce::PluginDescription> found;
+        for (auto* f : SynthLibrary::get().formats().getFormats())
+            if (f->getName() == "VST3") f->findAllTypesForFile (found, vst);
+        if (found.isEmpty()) { std::cout << "VST3 не найден\n"; return 1; }
+        SynthSlot slot;
+        slot.prepare (48000, 512);
+        bool loaded = false; juce::String err;
+        slot.load (*found[0], [&] (const juce::String& e) { loaded = e.isEmpty(); err = e; });
+        for (int t = 0; t < 50 && ! loaded && err.isEmpty(); ++t) juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        juce::AudioBuffer<float> out (2, 512);
+        float pk = 0;
+        for (int blk = 0; blk < 40; ++blk)
+        {
+            juce::MidiBuffer mb;
+            if (blk == 0) mb.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 0);
+            out.clear();
+            slot.process (out, mb, 512, nullptr);
+            pk = std::max (pk, out.getMagnitude (0, 512));
+        }
+        auto st = slot.saveState ("melSynth");
+        SynthSlot slot2; slot2.prepare (48000, 512);
+        if (st) slot2.restoreState (*st);
+        std::cout << "Свой синт: загружен " << loaded << " (" << slot.getName() << ") " << err << ", звук " << pk
+                  << ", восстановлен из проекта " << slot2.isActive() << "\n";
+        if (! loaded || pk < 0.01f || ! slot2.isActive()) return 1;
+    }
+
     // ---- голос через общий плагин Voice Mic (имитация его работы через общий буфер) ----
     {
         struct Head : juce::AudioPlayHead

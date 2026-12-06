@@ -97,6 +97,14 @@ private:
     std::vector<Module> modules;
     juce::Rectangle<int> genreDisplay, rollCard, listCard, detailsCard;
     void updateVoiceUi();
+    // свои синты и части ударных
+    juce::TextButton melWinBtn, chordWinBtn;
+    std::unique_ptr<SynthWindow> melWin, chordWin;
+    std::array<juce::ToggleButton, 4> drumParts;
+    void refreshSoundBoxes();
+    void soundChosen (bool chordsSlot);
+    void chooseSynth (bool chordsSlot);
+    void openSynthWindow (bool chordsSlot);
     void showMicSetup();
     juce::Label variantsTitle, rollTitle, detailsTitle, versionLabel;
     std::vector<juce::Rectangle<int>> cards;

@@ -10,6 +10,7 @@
 #include "VoiceRecorder.h"
 #include "VoiceToMidi.h"
 #include "Link.h"
+#include "SynthHost.h"
 
 // Всё, что видно в окне: живёт в процессоре, чтобы не терялось при закрытии окна и сохранялось в проекте
 struct EditorSession
@@ -90,6 +91,7 @@ public:
     std::atomic<bool> melodyOn { true };
     std::atomic<bool> drumsOn { false };
     std::atomic<int> drumKit { 0 };
+    std::atomic<int> drumMask { 0xF };       // биты: 1 кик, 2 снейр, 4 клэп, 8 хэты
     std::atomic<int> drumStyle { 0 };        // семейство жанра 0..5 (+ особые)
     std::atomic<float> drumLevel { 0.8f };
     juce::AudioParameterFloat* volume = nullptr; // громкость, дБ
@@ -115,6 +117,10 @@ public:
     juce::String openMic();
     std::unique_ptr<juce::XmlElement> micState;
 
+    // свои синты (VST3) для мелодии и аккордов
+    SynthSlot melSlot, chordSlot;
+    std::atomic<bool> melExternal { false }, chordExternal { false };
+
     EditorSession session;   // только из потока сообщений
     std::atomic<int> sessionLoads { 0 };   // растёт, когда FL загрузил состояние (окно перерисует всё)
 
@@ -123,7 +129,7 @@ private:
     DrumMachine drums;
     juce::SmoothedValue<float> gainSmooth;
     juce::Reverb reverb;
-    juce::AudioBuffer<float> instBuffer;
+    juce::AudioBuffer<float> instBuffer, extBuffer;
     bool lastMelodyOn = true, lastChordsOn = true;
     bool wasPlaying = false;
     std::atomic<bool> armed { false };       // прослушивание на паузе вместе с FL

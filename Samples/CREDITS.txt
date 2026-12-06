@@ -1,3 +1,9 @@
 Samples: Versilian Community Sample Library (VCSL) by Versilian Studios, CC0 1.0 (public domain).
 https://github.com/sgossner/VCSL
 Trimmed, mono, 44.1 kHz FLAC.
+
+Drum kits added in 0.10 (drum_trap/x808/x909/synth/phonk/edm/tape-*.flac):
+Stargate DAW sample pack, https://github.com/stargatedaw/stargate-sample-pack - CC0 1.0.
+  Fugue State Audio drum kits (sdbkit, x0xproc1, x0xproc2, synthkit, distkit) - public domain.
+  Freesound CC0 samples: nabz871, alexiero-1, synthnisse, twentytwentymusic, dvbeats, alexthegr81,
+  bastianpusch, cabled-mess, rodrigo-the-mad.

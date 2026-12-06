@@ -40,13 +40,14 @@ target_sources(MelodyHelper PRIVATE
     Source/Chords.cpp
     Source/ChordLane.cpp
     Source/Sounds.cpp
-    Source/LineGen.cpp Source/VoiceToMidi.cpp Source/VoiceRecorder.cpp)
+    Source/LineGen.cpp Source/VoiceToMidi.cpp Source/VoiceRecorder.cpp Source/SynthHost.cpp)
 
 target_compile_definitions(MelodyHelper PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_PLUGINHOST_VST3=1)
 
 if(MSVC)
     target_compile_options(MelodyHelper PRIVATE /utf-8)
@@ -59,7 +60,7 @@ target_link_libraries(MelodyHelper
 option(MH_TESTS "Build tests" OFF)
 if(MH_TESTS)
     juce_add_console_app(MelodyHelperTests PRODUCT_NAME "MelodyHelperTests")
-    target_sources(MelodyHelperTests PRIVATE Tests/test_main.cpp Source/PluginProcessor.cpp Source/Analyzer.cpp Source/Generator.cpp Source/PluginEditor.cpp Source/Chords.cpp Source/ChordLane.cpp Source/Sounds.cpp Source/LineGen.cpp Source/VoiceToMidi.cpp Source/VoiceRecorder.cpp)
-    target_compile_definitions(MelodyHelperTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="Melody Helper")
+    target_sources(MelodyHelperTests PRIVATE Tests/test_main.cpp Source/PluginProcessor.cpp Source/Analyzer.cpp Source/Generator.cpp Source/PluginEditor.cpp Source/Chords.cpp Source/ChordLane.cpp Source/Sounds.cpp Source/LineGen.cpp Source/VoiceToMidi.cpp Source/VoiceRecorder.cpp Source/SynthHost.cpp)
+    target_compile_definitions(MelodyHelperTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1 JucePlugin_Name="Melody Helper")
     target_link_libraries(MelodyHelperTests PRIVATE MelodyHelperData juce::juce_audio_utils juce::juce_audio_processors juce::juce_recommended_config_flags)
 endif()

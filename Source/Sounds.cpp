@@ -29,7 +29,9 @@ int defaultChords() { return 1; }
 juce::StringArray drumKitNames()
 {
     return { juce::String::fromUTF8 ("Электро"), juce::String::fromUTF8 ("808 / Трэп"),
-             juce::String::fromUTF8 ("Акустика"), "Lo-fi" };
+             juce::String::fromUTF8 ("Акустика"), "Lo-fi",
+             juce::String::fromUTF8 ("Трэп (саб-808)"), "TR-808", "TR-909", juce::String::fromUTF8 ("Синт-кит"),
+             juce::String::fromUTF8 ("Фонк (дисторшн)"), "EDM / Big Room", juce::String::fromUTF8 ("Tape (тёплый)") };
 }
 }
 
@@ -62,7 +64,7 @@ SampleLibrary::SampleLibrary()
 
         const auto base = file.upToLastOccurrenceOf (".", false, false); // piano_60_c-4 / drum_clap
         const auto parts = juce::StringArray::fromTokens (base, "_", "");
-        if (parts[0] == "drum") { drums[parts[1]] = std::move (z); continue; }
+        if (parts[0] == "drum") { drums[base.fromFirstOccurrenceOf ("drum_", false, false)] = std::move (z); continue; }
         if (parts.size() < 3) continue;
         z.root = parts[1].getIntValue();
         z.cents = (float) parts[2].substring (1).getIntValue();
@@ -240,6 +242,18 @@ void DrumMachine::trigger (int piece, float velocity, int kit)
 
     const char* key = nullptr;
     double pitch = 1.0;
+    static const char* kitKeys[] = { "trap", "x808", "x909", "synth", "phonk", "edm", "tape" };
+    static const char* pieceKeys[] = { "kick", "snare", "clap", "hatc", "hato" };
+    if (kit >= 4 && kit < 4 + 7 && piece >= 0 && piece < NumPieces)
+    {
+        const auto k = juce::String (kitKeys[kit - 4]) + "-" + pieceKeys[piece];
+        if (auto* z = SampleLibrary::get().drum (k))
+        {
+            slot->z = z;
+            slot->rate = z->sampleRate / sr;
+            return;
+        }
+    }
     switch (piece)
     {
         case Snare:     key = "snare"; pitch = kit == 1 ? 1.15 : 1.0; break;
@@ -266,7 +280,7 @@ void DrumMachine::render (juce::AudioBuffer<float>& out, int start, int num, flo
         for (int i = 0; i < num; ++i)
         {
             double s = 0;
-            if (h.piece == Kick)
+            if (h.piece == Kick && h.z == nullptr)
             {
                 // чистая бочка: синус со спадом высоты, мягкая сатурация
                 const double f0 = h.kit == 1 ? 110 : h.kit == 2 ? 95 : 140, f1 = h.kit == 1 ? 42 : 48;
@@ -280,10 +294,11 @@ void DrumMachine::render (juce::AudioBuffer<float>& out, int start, int num, flo
             {
                 const int i0 = (int) h.pos;
                 const int len = h.z->data.getNumSamples();
-                if (i0 + 1 >= len || (h.piece == HatClosed && h.t > 0.12)) { h.active = false; break; }
+                const bool shortHat = h.piece == HatClosed && h.kit < 4;   // старые киты: открытый сэмпл укорачиваем
+                if (i0 + 1 >= len || (shortHat && h.t > 0.12)) { h.active = false; break; }
                 const float* d = h.z->data.getReadPointer (0);
                 s = d[i0] + (d[i0 + 1] - d[i0]) * (h.pos - i0);
-                if (h.piece == HatClosed) s *= std::exp (-h.t / 0.05);
+                if (shortHat) s *= std::exp (-h.t / 0.05);
                 h.pos += h.rate;
             }
             else { h.active = false; break; }

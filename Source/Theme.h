@@ -245,7 +245,7 @@ namespace Theme
             g.setFont (f);
             const auto txt = b.getButtonText();
             const float tw = txt.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (f, txt);
-            const float iconW = icon.isEmpty() ? 0.0f : (txt.isEmpty() ? 10.0f : 16.0f);
+            const float iconW = icon.isEmpty() ? 0.0f : (txt.isEmpty() ? (icon == "win" ? 11.0f : 10.0f) : 16.0f);
             float x = r.getCentreX() - (tw + iconW) * 0.5f;
             const float cy = r.getCentreY();
             if (icon.isNotEmpty())
@@ -258,6 +258,12 @@ namespace Theme
                 else if (icon == "minus") p.addRectangle (x, cy - 1.0f, 10.0f, 2.0f);
                 else if (icon == "left")  p.addTriangle (x + 7.0f, cy - 5.0f, x + 7.0f, cy + 5.0f, x + 1.0f, cy);
                 else if (icon == "right") p.addTriangle (x + 2.0f, cy - 5.0f, x + 2.0f, cy + 5.0f, x + 8.0f, cy);
+                else if (icon == "win")
+                {
+                    juce::Path w; w.addRoundedRectangle (x, cy - 5.0f, 11.0f, 10.0f, 1.5f);
+                    g.strokePath (w, juce::PathStrokeType (1.4f));
+                    p.addRectangle (x, cy - 5.0f, 11.0f, 3.0f);
+                }
                 else if (icon == "mic")
                 {
                     p.addRoundedRectangle (x + 2.5f, cy - 6.0f, 5.0f, 8.0f, 2.5f);
@@ -282,6 +288,18 @@ namespace Theme
             auto r = b.getLocalBounds().toFloat();
             const auto c = colourOf (b, accent);
             const bool on = b.getToggleState();
+            if (b.getProperties()["style"].toString() == "chip")
+            {
+                auto cr = r.reduced (1.5f, 1.0f);
+                g.setColour (on ? c.withAlpha (0.22f) : juce::Colour (0xff1a1c20));
+                g.fillRoundedRectangle (cr, cr.getHeight() * 0.5f);
+                g.setColour (on ? c : (over ? faint.brighter (0.2f) : faint));
+                g.drawRoundedRectangle (cr, cr.getHeight() * 0.5f, 1.0f);
+                g.setColour (on ? text : dim);
+                g.setFont (fontMed (11.0f));
+                g.drawText (b.getButtonText(), cr, juce::Justification::centred, false);
+                return;
+            }
             auto icon = juce::Rectangle<float> (r.getX() + 1.0f, r.getCentreY() - 9.0f, 18.0f, 18.0f);
             drawPower (g, icon, c, on);
             g.setColour (on ? text : (over ? text.withAlpha (0.8f) : dim));

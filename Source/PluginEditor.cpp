@@ -117,7 +117,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.9", juce::dontSendNotification);
+    versionLabel.setText ("0.10", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -366,10 +366,38 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     };
     fillPresets (melSoundBox);
     fillPresets (chordSoundBox);
-    melSoundBox.setSelectedId (proc.melodyPreset.load() + 1, juce::dontSendNotification);
-    chordSoundBox.setSelectedId (proc.chordPreset.load() + 1, juce::dontSendNotification);
-    melSoundBox.onChange = [this] { proc.melodyPreset.store (melSoundBox.getSelectedId() - 1); };
-    chordSoundBox.onChange = [this] { proc.chordPreset.store (chordSoundBox.getSelectedId() - 1); };
+    melSoundBox.onChange = [this] { soundChosen (false); };
+    chordSoundBox.onChange = [this] { soundChosen (true); };
+    for (auto* b : { &melWinBtn, &chordWinBtn })
+    {
+        Theme::setIcon (*b, "win");
+        b->setTooltip (RU ("Открыть окно своего синта (подобрать пресет)"));
+        addAndMakeVisible (*b);
+    }
+    melWinBtn.onClick = [this] { openSynthWindow (false); };
+    chordWinBtn.onClick = [this] { openSynthWindow (true); };
+    proc.melSlot.beforeUnload = [this] { melWin.reset(); };
+    proc.chordSlot.beforeUnload = [this] { chordWin.reset(); };
+    proc.melSlot.onChanged = [this] { refreshSoundBoxes(); };
+    proc.chordSlot.onChanged = [this] { refreshSoundBoxes(); };
+    refreshSoundBoxes();
+    // части ударных
+    static const char* partNames[] = { "Кик", "Снейр", "Клэп", "Хэт" };
+    for (int i = 0; i < 4; ++i)
+    {
+        auto& t = drumParts[(size_t) i];
+        t.setButtonText (RU (partNames[i]));
+        t.setToggleState ((proc.drumMask.load() >> i) & 1, juce::dontSendNotification);
+        t.onClick = [this, i]
+        {
+            const int bit = 1 << i;
+            proc.drumMask.store (drumParts[(size_t) i].getToggleState() ? (proc.drumMask.load() | bit) : (proc.drumMask.load() & ~bit));
+        };
+        t.setTooltip (RU ("Включить/выключить эту часть ударных"));
+        Theme::setColour (t, Theme::soundCol);
+        Theme::setStyle (t, "chip");
+        addAndMakeVisible (t);
+    }
     drumsToggle.setButtonText (RU ("Ударные"));
     drumsToggle.setTooltip (RU ("Бит жанра (бочка, снейр, клэп, хэты) вместе с прослушиванием"));
     drumsToggle.setToggleState (proc.drumsOn.load(), juce::dontSendNotification);
@@ -562,6 +590,9 @@ void MelodyHelperEditor::applyTheme()
 
 MelodyHelperEditor::~MelodyHelperEditor()
 {
+    proc.melSlot.beforeUnload = nullptr;   proc.chordSlot.beforeUnload = nullptr;
+    proc.melSlot.onChanged = nullptr;      proc.chordSlot.onChanged = nullptr;
+    melWin.reset(); chordWin.reset();
     saveTexts();
     stopTimer();
     if (&juce::LookAndFeel::getDefaultLookAndFeel() == &lnf)
@@ -763,13 +794,23 @@ void MelodyHelperEditor::resized()
             b.setBounds (rr);
             c.removeFromTop (6);
         };
-        rowS (melodyToggle, melSoundBox);
-        rowS (chordsToggle, chordSoundBox);
-        rowS (drumsToggle, kitBox);
-        auto kn = c.withTrimmedLeft (96);
-        drumLevelSlider.setBounds (kn.removeFromLeft (44));
-        drumLabel.setBounds (c.withTrimmedLeft (0).removeFromLeft (92));
-        drumLabel.setJustificationType (juce::Justification::centredRight);
+        auto rowW = [&] (juce::ToggleButton& t, juce::ComboBox& b, juce::Button* win)
+        {
+            auto rr = c.removeFromTop (26);
+            t.setBounds (rr.removeFromLeft (92));
+            rr.removeFromLeft (4);
+            if (win != nullptr) { win->setBounds (rr.removeFromRight (28)); rr.removeFromRight (4); }
+            b.setBounds (rr);
+            c.removeFromTop (5);
+        };
+        rowW (melodyToggle, melSoundBox, &melWinBtn);
+        rowW (chordsToggle, chordSoundBox, &chordWinBtn);
+        rowW (drumsToggle, kitBox, nullptr);
+        auto parts = c.removeFromTop (22);
+        drumLevelSlider.setBounds (parts.removeFromRight (36).withSizeKeepingCentre (34, 34));
+        const int pw = parts.getWidth() / 4;
+        for (auto& t : drumParts) t.setBounds (parts.removeFromLeft (pw));
+        drumLabel.setVisible (false);
         soundTitle.setVisible (false);
     }
     r.removeFromTop (gap);
@@ -822,6 +863,112 @@ void MelodyHelperEditor::resized()
     minusBtn.setBounds (sideBtns.removeFromTop (30));
     barsLabel.setBounds (sideBtns.removeFromTop (40));
     arpBtn.setVisible (true);
+}
+
+// ---- звук: встроенный или свой синт ----
+void MelodyHelperEditor::refreshSoundBoxes()
+{
+    auto fill = [this] (juce::ComboBox& box, SynthSlot& slot, bool external, int preset)
+    {
+        box.clear (juce::dontSendNotification);
+        juce::String group;
+        const auto& list = Sounds::presets();
+        for (int i = 0; i < (int) list.size(); ++i)
+        {
+            if (RU (list[(size_t) i].group) != group) { group = RU (list[(size_t) i].group); box.addSectionHeading (group); }
+            box.addItem (RU (list[(size_t) i].name), i + 1);
+        }
+        box.addSectionHeading (RU ("Свои синты (VST3)"));
+        if (slot.isActive()) box.addItem (slot.getName(), 900);
+        box.addItem (RU ("Выбрать синт…"), 901);
+        box.setSelectedId (external && slot.isActive() ? 900 : preset + 1, juce::dontSendNotification);
+    };
+    fill (melSoundBox, proc.melSlot, proc.melExternal.load(), proc.melodyPreset.load());
+    fill (chordSoundBox, proc.chordSlot, proc.chordExternal.load(), proc.chordPreset.load());
+    melWinBtn.setEnabled (proc.melSlot.isActive() && proc.melExternal.load());
+    chordWinBtn.setEnabled (proc.chordSlot.isActive() && proc.chordExternal.load());
+}
+
+void MelodyHelperEditor::soundChosen (bool chordsSlot)
+{
+    auto& box = chordsSlot ? chordSoundBox : melSoundBox;
+    auto& slot = chordsSlot ? proc.chordSlot : proc.melSlot;
+    auto& ext = chordsSlot ? proc.chordExternal : proc.melExternal;
+    const int id = box.getSelectedId();
+    if (id == 901) { chooseSynth (chordsSlot); return; }
+    if (id == 900) { ext.store (true); refreshSoundBoxes(); openSynthWindow (chordsSlot); return; }
+    if (id <= 0) return;
+    ext.store (false);
+    (chordsSlot ? proc.chordPreset : proc.melodyPreset).store (id - 1);
+    juce::ignoreUnused (slot);
+    refreshSoundBoxes();
+}
+
+void MelodyHelperEditor::chooseSynth (bool chordsSlot)
+{
+    auto& lib = SynthLibrary::get();
+    juce::PopupMenu m;
+    const auto list = lib.instruments();
+    juce::String maker;
+    juce::PopupMenu sub;
+    std::vector<juce::PluginDescription> items (list.begin(), list.end());
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        const auto mk = items[i].manufacturerName.isEmpty() ? RU ("Другие") : items[i].manufacturerName;
+        if (mk != maker && sub.getNumItems() > 0) { m.addSubMenu (maker, sub); sub = juce::PopupMenu(); }
+        maker = mk;
+        sub.addItem ((int) i + 1, items[i].name);
+    }
+    if (sub.getNumItems() > 0) m.addSubMenu (maker, sub);
+    if (items.empty()) m.addItem (-100, RU ("Синты ещё не найдены"), false);
+    m.addSeparator();
+    m.addItem (-1, lib.isScanning() ? RU ("Идёт поиск синтов…") : RU ("Найти установленные синты (VST3)"), ! lib.isScanning());
+    juce::Component::SafePointer<MelodyHelperEditor> safe (this);
+    auto& box = chordsSlot ? chordSoundBox : melSoundBox;
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&box), [safe, items, chordsSlot] (int r)
+    {
+        if (safe == nullptr) return;
+        auto* ed = safe.getComponent();
+        if (r == -1)
+        {
+            ed->statusLabel.setText (RU ("Ищу установленные синты VST3… (первый раз до минуты)"), juce::dontSendNotification);
+            SynthLibrary::get().startScan ([safe, chordsSlot]
+            {
+                if (safe == nullptr) return;
+                safe->statusLabel.setText (RU ("Найдено синтов: ") + juce::String (SynthLibrary::get().instruments().size()),
+                                           juce::dontSendNotification);
+                safe->chooseSynth (chordsSlot);
+            });
+            ed->refreshSoundBoxes();
+            return;
+        }
+        if (r <= 0 || r > (int) items.size()) { ed->refreshSoundBoxes(); return; }
+        const auto d = items[(size_t) r - 1];
+        auto& slot = chordsSlot ? ed->proc.chordSlot : ed->proc.melSlot;
+        ed->statusLabel.setText (RU ("Загружаю ") + d.name + "…", juce::dontSendNotification);
+        slot.load (d, [safe, chordsSlot, name = d.name] (const juce::String& err)
+        {
+            if (safe == nullptr) return;
+            if (err.isNotEmpty()) { safe->statusLabel.setText (RU ("Не удалось загрузить ") + name + ": " + err, juce::dontSendNotification); safe->refreshSoundBoxes(); return; }
+            (chordsSlot ? safe->proc.chordExternal : safe->proc.melExternal).store (true);
+            safe->refreshSoundBoxes();
+            safe->statusLabel.setText (name + RU (chordsSlot ? " — звук аккордов" : " — звук мелодии"), juce::dontSendNotification);
+            safe->openSynthWindow (chordsSlot);
+        });
+    });
+}
+
+void MelodyHelperEditor::openSynthWindow (bool chordsSlot)
+{
+    auto& slot = chordsSlot ? proc.chordSlot : proc.melSlot;
+    auto& win = chordsSlot ? chordWin : melWin;
+    if (slot.getInstance() == nullptr) return;
+    if (win != nullptr) { win->toFront (true); return; }
+    juce::Component::SafePointer<MelodyHelperEditor> safe (this);
+    win = std::make_unique<SynthWindow> (*slot.getInstance(), [safe, chordsSlot]
+    {
+        if (safe != nullptr) juce::MessageManager::callAsync ([safe, chordsSlot] { if (safe != nullptr) (chordsSlot ? safe->chordWin : safe->melWin).reset(); });
+    });
 }
 
 void MelodyHelperEditor::updateVoiceUi()
@@ -1259,6 +1406,9 @@ void MelodyHelperEditor::timerCallback()
         if (analysis.valid) restoreFromSession();
     }
     updateVoiceUi();
+    if (SynthLibrary::get().isScanning())
+        statusLabel.setText (RU ("Поиск синтов: ") + juce::String ((int) (SynthLibrary::get().progress() * 100)) + "%  "
+                             + SynthLibrary::get().currentFile().fromLastOccurrenceOf ("\\", false, false), juce::dontSendNotification);
     if (proc.voiceTakes.load() != lastVoiceTakes)   // пришёл распознанный голос
     {
         lastVoiceTakes = proc.voiceTakes.load();
