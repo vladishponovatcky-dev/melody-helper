@@ -23,6 +23,56 @@ int ChordLane::boundaryAt (float x) const
     return -1;
 }
 
+juce::Rectangle<float> ChordLane::refreshRect (int i) const
+{
+    if (i < 0 || i >= (int) chords.size()) return {};
+    const auto& c = chords[(size_t) i];
+    const float d = 22.0f;
+    const float cx = xOf (c.start + c.length * 0.5);
+    return { cx - d * 0.5f, (float) getHeight() - d - 6.0f, d, d };
+}
+
+int ChordLane::refreshAt (float x, float y) const
+{
+    if (! showRefresh || ! onRefresh) return -1;
+    for (int i = 0; i < (int) chords.size(); ++i)
+        if (refreshRect (i).expanded (2.0f).contains (x, y)) return i;
+    return -1;
+}
+
+// Круглая кнопка «Обновить»: голубой круг с тенью-полумесяцем и две белые стрелки по кругу
+static void drawRefreshButton (juce::Graphics& g, juce::Rectangle<float> r, bool hover, bool down)
+{
+    const auto base = Theme::chordCol;
+    const float alpha = hover ? 1.0f : 0.78f;
+    auto body = down ? r.reduced (1.0f) : r;
+    g.setColour (base.darker (0.35f).withAlpha (alpha));                 // «бок» (тёмный полумесяц слева)
+    g.fillEllipse (body);
+    g.setColour ((hover ? base.brighter (0.12f) : base).withAlpha (alpha));
+    g.fillEllipse (body.withTrimmedLeft (body.getWidth() * 0.09f));
+    const float cx = body.getCentreX() + body.getWidth() * 0.04f, cy = body.getCentreY(), rad = body.getWidth() * 0.27f;
+    const auto white = juce::Colour (0xffeef1f5).withAlpha (alpha);
+    g.setColour (white);
+    const float pi = juce::MathConstants<float>::pi;
+    for (int k = 0; k < 2; ++k)
+    {
+        const float a0 = k == 0 ? -pi * 0.15f : pi * 0.85f;   // дуга ~ 150°
+        const float a1 = a0 + pi * 0.78f;
+        juce::Path arc;
+        arc.addCentredArc (cx, cy, rad, rad, 0.0f, a0, a1, true);
+        g.strokePath (arc, juce::PathStrokeType (body.getWidth() * 0.11f));
+        // наконечник в конце дуги, по направлению движения
+        const float ex = cx + rad * std::sin (a1), ey = cy - rad * std::cos (a1);
+        const float tx = std::cos (a1), ty = std::sin (a1);           // касательная
+        const float nx = std::sin (a1), ny = -std::cos (a1);          // наружу
+        const float h = body.getWidth() * 0.2f;
+        juce::Path tip;
+        tip.addTriangle (ex + nx * h * 0.75f, ey + ny * h * 0.75f, ex - nx * h * 0.75f, ey - ny * h * 0.75f,
+                         ex + tx * h, ey + ty * h);
+        g.fillPath (tip);
+    }
+}
+
 void ChordLane::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
@@ -77,11 +127,18 @@ void ChordLane::paint (juce::Graphics& g)
     // линия под полосой названий
     g.setColour (Theme::text.withAlpha (0.08f));
     g.fillRect (0.0f, bh - 0.5f, r.getWidth(), 1.0f);
+    if (showRefresh && onRefresh)
+        for (int i = 0; i < (int) chords.size(); ++i)
+            if (xOf (chords[(size_t) i].length) > 30.0f)
+                drawRefreshButton (g, refreshRect (i), i == hoverRefresh, i == pressedRefresh);
 }
 
 void ChordLane::mouseMove (const juce::MouseEvent& e)
 {
     const float x = (float) e.position.x;
+    const int rf = refreshAt (x, (float) e.position.y);
+    if (rf != hoverRefresh) { hoverRefresh = rf; repaint(); }
+    if (rf >= 0) { setMouseCursor (juce::MouseCursor::PointingHandCursor); return; }
     const int bnd = boundaryAt (x);
     setMouseCursor (bnd >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::PointingHandCursor);
     const int h = e.position.y < (float) band || bnd >= 0 ? chordAt (x) : -1;
@@ -97,6 +154,8 @@ void ChordLane::mouseDown (const juce::MouseEvent& e)
         if (i >= 0) showMenu (i);
         return;
     }
+    pressedRefresh = refreshAt (x, (float) e.position.y);
+    if (pressedRefresh >= 0) { repaint(); return; }
     dragBoundary = boundaryAt (x);
     if (dragBoundary >= 0) return;
     held = chordAt (x);
@@ -119,8 +178,16 @@ void ChordLane::mouseDrag (const juce::MouseEvent& e)
     if (onDragging) onDragging();
 }
 
-void ChordLane::mouseUp (const juce::MouseEvent&)
+void ChordLane::mouseUp (const juce::MouseEvent& e)
 {
+    if (pressedRefresh >= 0)
+    {
+        const int i = pressedRefresh;
+        pressedRefresh = -1;
+        repaint();
+        if (refreshAt ((float) e.position.x, (float) e.position.y) == i && onRefresh) onRefresh (i);
+        return;
+    }
     if (dragBoundary >= 0)
     {
         dragBoundary = -1;

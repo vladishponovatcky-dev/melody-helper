@@ -88,8 +88,8 @@ void PianoRollView::paint (juce::Graphics& g)
     }
     g.setColour (dim.withAlpha (0.8f));
     g.setFont (Theme::font (11.5f));
-    g.drawText (RU ("Перетащи в плейлист FL, и появится новый паттерн"), getLocalBounds().reduced (10, 6),
-                juce::Justification::bottomRight);
+    g.drawText (RU ("Перетащи в плейлист FL, и появится новый паттерн"), getLocalBounds().withTrimmedTop (topBand).reduced (10, 4),
+                juce::Justification::topRight);
 }
 
 void PianoRollView::mouseDrag (const juce::MouseEvent& e)
@@ -117,7 +117,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.8", juce::dontSendNotification);
+    versionLabel.setText ("0.9", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -435,6 +435,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     chordLane.setTooltip (RU ("Аккорды: колесо мыши над нотами = сменить аккорд, Shift+колесо = тип, "
                               "тянуть синюю границу = длина, зажать название = послушать, ПКМ = разделить/объединить"));
     roll.topBand = chordLane.band;
+    chordLane.onRefresh = [this] (int i) { refreshSegment (i); };
     roll.onWheel = [this] (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
     {
         chordLane.mouseWheelMove (e.getEventRelativeTo (&chordLane), w);
@@ -1062,6 +1063,99 @@ void MelodyHelperEditor::changeKey()
                        juce::dontSendNotification);
     restartPreview (true);
     list.repaint();
+}
+
+// «Обновить» участок: новая мелодия только под одним аккордом, остальное не трогаем
+void MelodyHelperEditor::refreshSegment (int chordIndex)
+{
+    if (chordIndex < 0 || chordIndex >= (int) chords.size()) return;
+    ensureAnalysis();
+    if (selected < 0 || selected >= (int) variants.size())
+    {
+        // правим не сам оригинал, а его копию
+        Variant v;
+        v.title = melody.empty() ? RU ("Новая мелодия") : RU ("Правка оригинала");
+        v.kind = RU ("Новое");
+        v.description = RU ("Мелодия, в которой отдельные участки обновлены кнопкой «Обновить».");
+        v.source = RU ("Ручная правка по участкам");
+        v.score = 0.7;
+        v.notes = melody;
+        v.lengthBeats = analysis.lengthBeats;
+        variants.insert (variants.begin(), v);
+        selected = 0;
+        list.updateContent();
+        list.selectRow (0, true, true);
+    }
+    auto& v = variants[(size_t) selected];
+    const double s0 = chords[(size_t) chordIndex].start, s1 = s0 + chords[(size_t) chordIndex].length;
+    const bool arp = v.source == RU ("Генератор арпеджио по аккордам");
+
+    // соседние ноты — чтобы новый кусок плавно стыковался
+    int prevPitch = -1, nextPitch = -1;
+    double prevStart = -1e9, nextStart = 1e9;
+    for (auto& n : v.notes)
+    {
+        if (n.start < s0 - 1e-6 && n.start > prevStart) { prevStart = n.start; prevPitch = n.pitch; }
+        if (n.start >= s1 - 1e-6 && n.start < nextStart) { nextStart = n.start; nextPitch = n.pitch; }
+    }
+    int lo = 127, hi = 0;
+    for (auto& n : v.notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
+
+    NoteList best; double bestCost = 1e18;
+    juce::Random rnd (juce::Random::getSystemRandom().nextInt64());
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        auto lines = arp ? LineGen::arpeggios (chords, analysis, proc.genre.load(), rnd.nextInt64())
+                         : LineGen::melodies (chords, analysis, proc.genre.load(), rnd.nextInt64());
+        for (auto& l : lines)
+        {
+            NoteList seg;
+            for (auto n : l.notes)
+                if (n.start >= s0 - 1e-6 && n.start < s1 - 1e-6)
+                {
+                    n.length = juce::jmin (n.length, s1 - n.start);
+                    seg.push_back (n);
+                }
+            if (seg.empty()) continue;
+            // такой же кусок, как был — не годится
+            NoteList old;
+            for (auto& n : v.notes) if (n.start >= s0 - 1e-6 && n.start < s1 - 1e-6) old.push_back (n);
+            bool same = old.size() == seg.size();
+            for (size_t k = 0; same && k < seg.size(); ++k) same = old[k].pitch == seg[k].pitch && std::abs (old[k].start - seg[k].start) < 1e-6;
+            if (same) continue;
+            // переносим по октавам ближе к диапазону мелодии и оцениваем стыки
+            if (! v.notes.empty())
+            {
+                const int centre = (lo + hi) / 2;
+                int mid = 0; for (auto& n : seg) mid += n.pitch; mid /= (int) seg.size();
+                const int shift = (int) std::lround ((centre - mid) / 12.0) * 12;
+                for (auto& n : seg) n.pitch = juce::jlimit (0, 127, n.pitch + shift);
+            }
+            double cost = rnd.nextDouble() * 2.0;
+            if (prevPitch >= 0) cost += std::abs (seg.front().pitch - prevPitch);
+            if (nextPitch >= 0) cost += std::abs (seg.back().pitch - nextPitch);
+            if (cost < bestCost) { bestCost = cost; best = seg; }
+        }
+    }
+    if (best.empty()) { statusLabel.setText (RU ("Не получилось обновить участок"), juce::dontSendNotification); return; }
+
+    NoteList out;
+    for (auto& n : v.notes)
+        if (n.start < s0 - 1e-6 || n.start >= s1 - 1e-6)
+        {
+            auto m = n;
+            if (m.start < s0 && m.start + m.length > s0) m.length = s0 - m.start;   // не залезать в обновлённый участок
+            out.push_back (m);
+        }
+    out.insert (out.end(), best.begin(), best.end());
+    std::sort (out.begin(), out.end(), [] (const MNote& a, const MNote& b) { return a.start < b.start; });
+    v.notes = out;
+    showVariant (selected);
+    playSelected();
+    list.repaint();
+    statusLabel.setText (RU ("Обновлён участок ") + juce::String (chordIndex + 1) + RU (" (аккорд ")
+                             + Chords::name (chords[(size_t) chordIndex], analysis.keyRoot, analysis.minor) + ")",
+                         juce::dontSendNotification);
 }
 
 void MelodyHelperEditor::regenerate()

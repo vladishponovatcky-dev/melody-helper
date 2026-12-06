@@ -4,6 +4,7 @@
 #include "../Source/Chords.h"
 #include "../Source/LineGen.h"
 #include "../Source/VoiceToMidi.h"
+#include "../Source/PluginEditor.h"
 #include <iostream>
 
 struct Sung { int midi; double startBeat, lenBeat; float cents; double jitter; };
@@ -298,6 +299,29 @@ int main()
                               && z.session.variants[0].notes[0].pitch == p0 + 1;
             std::cout << "Смена тональности: вариантов " << n << ", мелодия перенесена " << kept << "\n";
             if (! kept) return 1;
+            // «Обновить» второй участок: меняются только ноты под вторым аккордом
+            {
+                auto& ch = z.session.chords;
+                auto before = z.session.variants[(size_t) z.session.selected].notes;
+                auto* ed2 = dynamic_cast<MelodyHelperEditor*> (ed.get());
+                juce::ignoreUnused (ed2);
+                juce::Component* lane = nullptr;
+                for (auto* c : ed->getChildren()) if (dynamic_cast<ChordLane*> (c)) lane = c;
+                auto* cl = dynamic_cast<ChordLane*> (lane);
+                if (cl == nullptr || ch.size() < 2 || ! cl->onRefresh) { std::cout << "нет участков\n"; return 1; }
+                const double s0 = ch[1].start, s1 = s0 + ch[1].length;
+                cl->onRefresh (1);
+                auto after = z.session.variants[(size_t) z.session.selected].notes;
+                auto outside = [&] (const NoteList& nl) { NoteList o; for (auto& n : nl) if (n.start < s0 - 1e-6 || n.start >= s1 - 1e-6) o.push_back (n); return o; };
+                auto inside = [&] (const NoteList& nl) { NoteList o; for (auto& n : nl) if (n.start >= s0 - 1e-6 && n.start < s1 - 1e-6) o.push_back (n); return o; };
+                const auto ob = outside (before), oa = outside (after), ib = inside (before), ia = inside (after);
+                bool outSame = ob.size() == oa.size();
+                for (size_t k = 0; outSame && k < ob.size(); ++k) outSame = ob[k].pitch == oa[k].pitch && std::abs (ob[k].start - oa[k].start) < 1e-6;
+                bool inChanged = ib.size() != ia.size();
+                for (size_t k = 0; ! inChanged && k < ib.size(); ++k) inChanged = ib[k].pitch != ia[k].pitch || std::abs (ib[k].start - ia[k].start) > 1e-6;
+                std::cout << "Обновить участок: снаружи без изменений " << outSame << ", внутри новое " << inChanged << ", нот " << ia.size() << "\n";
+                if (! outSame || ! inChanged || ia.empty()) return 1;
+            }
             if (auto* shotPath = std::getenv ("MH_SHOT"))
             {
                 auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);

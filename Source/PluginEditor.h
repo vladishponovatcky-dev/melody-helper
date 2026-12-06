@@ -106,6 +106,7 @@ private:
 
     void analyse();
     void changeKey();
+    void refreshSegment (int chordIndex);
     void generateChords();
     void generateLines (bool arpeggio);
     bool ensureAnalysis();

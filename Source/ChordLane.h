@@ -13,18 +13,20 @@ public:
     std::function<void()> onChanged;                               // аккорды изменены
     std::function<void (const std::vector<int>&, bool)> onAudition; // включить/выключить звук аккорда
     std::function<void()> onDragging;                              // граница тянется (живое обновление)
+    std::function<void (int)> onRefresh;                           // «Обновить» мелодию только в участке аккорда
+    bool showRefresh = true;
 
     // Дорожка лежит поверх piano roll: сверху полоса с названиями, границы аккордов — на всю высоту.
     // Клики вне полосы и границ проходят в piano roll.
     int band = 28;
-    bool hitTest (int x, int y) override { return y < band || boundaryAt ((float) x) >= 0 || dragBoundary >= 0; }
+    bool hitTest (int x, int y) override { return y < band || boundaryAt ((float) x) >= 0 || dragBoundary >= 0 || refreshAt ((float) x, (float) y) >= 0; }
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
-    void mouseExit (const juce::MouseEvent&) override { hover = -1; hoverBoundary = -1; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; hoverBoundary = -1; hoverRefresh = -1; repaint(); }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
@@ -39,6 +41,9 @@ private:
     double beatOf (float x) const { return x / (double) juce::jmax (1, getWidth()) * L; }
     int chordAt (float x) const;
     int boundaryAt (float x) const; // индекс i: граница между i и i+1
+    juce::Rectangle<float> refreshRect (int i) const;
+    int refreshAt (float x, float y) const;
+    int hoverRefresh = -1, pressedRefresh = -1;
     void audition (int index);
     void silence();
     void showMenu (int index);
