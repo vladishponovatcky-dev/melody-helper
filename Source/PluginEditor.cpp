@@ -12,6 +12,21 @@ const juce::Colour& accent = Theme::accent;
 const juce::Colour& textCol = Theme::text;
 const juce::Colour& dim = Theme::dim;
 
+// заглавные для кириллицы (juce::toUpperCase её не меняет)
+juce::String capsRu (const juce::String& in)
+{
+    juce::String out;
+    for (auto p = in.getCharPointer(); ! p.isEmpty(); )
+    {
+        auto c = p.getAndAdvance();
+        if (c >= 0x430 && c <= 0x44F) c -= 0x20;
+        else if (c == 0x451) c = 0x401;
+        else if (c >= 'a' && c <= 'z') c -= 32;
+        out += juce::String::charToString (c);
+    }
+    return out;
+}
+
 struct Meter { int num, den; };
 const Meter meters[] = { {2,4},{3,4},{4,4},{5,4},{6,4},{7,4},{3,8},{5,8},{6,8},{7,8},{9,8},{12,8} };
 constexpr int numMeters = (int) (sizeof (meters) / sizeof (meters[0]));
@@ -119,17 +134,17 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.13", juce::dontSendNotification);
+    versionLabel.setText ("0.14", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
     {
         setupLabel (*l, 13.0f, textCol);
-        l->setFont (Theme::fontBold (13.0f));
+        l->setFont (Theme::fontCaps (12.5f));
     }
     variantsTitle.setText (RU ("Варианты"), juce::dontSendNotification);
-    rollTitle.setText (RU ("Мелодия и аккорды"), juce::dontSendNotification);
-    detailsTitle.setText (RU ("Подробно"), juce::dontSendNotification);
+    rollTitle.setText (RU ("МЕЛОДИЯ И АККОРДЫ"), juce::dontSendNotification);
+    detailsTitle.setText (RU ("ПОДРОБНО"), juce::dontSendNotification);
     setupLabel (infoLabel, 12.5f, textCol);
     infoLabel.setMinimumHorizontalScale (0.8f);
     setupLabel (bpmLabel, 12.5f, accent);
@@ -533,7 +548,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     for (auto* b : std::initializer_list<juce::Component*> { &melSoundBox, &chordSoundBox, &kitBox }) Theme::setColour (*b, Theme::soundCol);
     Theme::setColour (origBtn, Theme::accent);
     Theme::setColour (stopBtn, Theme::accent);
-    Theme::setStyle (stopBtn, "dark");
+    Theme::setStyle (stopBtn, "foot");
     Theme::setStyle (sendBtn, "dark");
     themeBtn.setVisible (false);
     bpmLabel.setJustificationType (juce::Justification::topLeft);
@@ -676,9 +691,9 @@ void MelodyHelperEditor::paint (juce::Graphics& g)
                      juce::Point<float> (8.0f, (float) getHeight() - 8.0f), juce::Point<float> ((float) getWidth() - 8.0f, (float) getHeight() - 8.0f) })
     {
         auto sc = juce::Rectangle<float> (9.0f, 9.0f).withCentre (pt);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff7f5f2), sc.getX(), sc.getY(), juce::Colour (0xff9d958a), sc.getRight(), sc.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffffff), sc.getX(), sc.getY(), juce::Colour (0xff8197ab), sc.getRight(), sc.getBottom(), false));
         g.fillEllipse (sc);
-        g.setColour (juce::Colour (0xff6e675e));
+        g.setColour (juce::Colour (0xff4f6274));
         g.drawLine (sc.getX() + 2.0f, sc.getCentreY() + 1.5f, sc.getRight() - 2.0f, sc.getCentreY() - 1.5f, 1.2f);
     }
 
@@ -700,7 +715,31 @@ void MelodyHelperEditor::paint (juce::Graphics& g)
         g.setColour (Theme::dim);
         g.setFont (Theme::fontCaps (9.5f));
         g.drawText (RU ("ЖАНР"), genreDisplay.toFloat().reduced (10.0f, 0.0f), juce::Justification::centredLeft);
+        // ряды стрелок по бокам дисплея, звёздочка и крестик — маркировка корпуса
+        const float cy = genreDisplay.toFloat().getCentreY();
+        // сколько стрелок влезает в свободное место слева и справа
+        const float leftFree = (float) prevGenre.getX() - 10.0f - ((float) versionLabel.getRight() + 12.0f);
+        const int nl = juce::jlimit (0, 6, (int) (leftFree / 9.0f));
+        if (nl > 0) Theme::drawArrowRow (g, (float) prevGenre.getX() - 10.0f - (float) nl * 9.0f, cy, nl, false, Theme::ink.withAlpha (0.7f));
+        const float rightFree = (float) sourceBox.getX() - 34.0f - ((float) nextGenre.getRight() + 10.0f);
+        const int nr = juce::jlimit (0, 6, (int) (rightFree / 9.0f));
+        if (nr > 0) Theme::drawArrowRow (g, (float) nextGenre.getRight() + 10.0f, cy, nr, true, Theme::ink.withAlpha (0.7f));
+        if (rightFree > 0.0f) Theme::drawCross (g, { (float) sourceBox.getX() - 17.0f, cy }, 4.5f, Theme::ink.withAlpha (0.7f));
     }
+    // сетки точек в свободных местах модулей
+    if (! voiceNoteRect.isEmpty() && modules.size() > 0)
+    {
+        auto mr = modules[0].r.toFloat();
+        Theme::drawDotGrid (g, mr.getRight() - 52.0f, mr.getBottom() - 28.0f, 7, 3, Theme::ink.withAlpha (0.45f));
+    }
+    if (modules.size() > 1)
+    {
+        auto mr = modules[1].r.toFloat();
+        Theme::drawArrowRow (g, mr.getX() + 14.0f, mr.getBottom() - 18.0f, 4, true, Theme::accent);
+        Theme::drawStar (g, { mr.getRight() - 20.0f, mr.getBottom() - 20.0f }, 8.0f, Theme::ink.withAlpha (0.85f));
+    }
+    if (! listCard.isEmpty())
+        Theme::drawDotGrid (g, (float) listCard.getRight() - 52.0f, (float) listCard.getY() + 14.0f, 7, 2, Theme::ink.withAlpha (0.4f));
 
     for (auto& m : modules) Theme::drawModule (g, m.r, m.title, m.c);
     for (auto* c : { &listCard, &rollCard, &detailsCard })
@@ -739,7 +778,24 @@ void MelodyHelperEditor::paint (juce::Graphics& g)
             if (hz > 0.0f) big = noteName ((int) std::lround (69.0 + 12.0 * std::log2 (hz / 440.0)));
         }
         else if (proc.source.load() == 1 && ! proc.isVoiceMicConnected()) small = RU ("НЕТ VOICE MIC");
-        g.setColour (st == MelodyHelperProcessor::VoiceRecording ? Theme::voiceCol : Theme::voiceCol.withAlpha (0.5f));
+        {
+            // осциллограф: оранжевая волна, размах — от уровня голоса
+            const float lvl = juce::jlimit (0.0f, 1.0f, std::sqrt (proc.getVoiceLevel()));
+            const float amp = (nr.getHeight() - 26.0f) * (0.12f + 0.38f * lvl);
+            const float ph = (float) (juce::Time::getMillisecondCounter() % 100000) * 0.004f;
+            juce::Path wave;
+            auto wr = nr.reduced (6.0f, 0.0f).withTrimmedBottom (16.0f);
+            for (float x = 0.0f; x <= wr.getWidth(); x += 2.0f)
+            {
+                const float yy = wr.getCentreY() + amp * std::sin (x / wr.getWidth() * juce::MathConstants<float>::twoPi * 1.5f + ph);
+                if (x == 0.0f) wave.startNewSubPath (wr.getX() + x, yy); else wave.lineTo (wr.getX() + x, yy);
+            }
+            g.setColour (Theme::accent.withAlpha (0.25f));
+            g.strokePath (wave, juce::PathStrokeType (5.0f));
+            g.setColour (Theme::accent.withAlpha (0.85f));
+            g.strokePath (wave, juce::PathStrokeType (1.8f));
+        }
+        g.setColour (st == MelodyHelperProcessor::VoiceRecording ? juce::Colours::white : Theme::text.withAlpha (0.7f));
         g.setFont (Theme::fontBold (24.0f));
         g.drawText (big, nr.withTrimmedBottom (16.0f), juce::Justification::centred);
         g.setColour (c);
@@ -1224,7 +1280,7 @@ void MelodyHelperEditor::updateMoodUi()
 {
     if (moodView >= Moods::count) moodView = -1;
     for (int m = 0; m < Moods::count; ++m) moodBtns[(size_t) m].setToggleState (m == moodView, juce::dontSendNotification);
-    variantsTitle.setText (moodView < 0 ? RU ("Варианты") : Moods::name (moodView), juce::dontSendNotification);
+    variantsTitle.setText (moodView < 0 ? RU ("ВАРИАНТЫ") : capsRu (Moods::name (moodView)), juce::dontSendNotification);
     variantsTitle.setColour (juce::Label::textColourId, moodView < 0 ? Theme::ink : juce::Colour (Moods::colour (moodView)).darker (0.35f));
     rebuildRows();
     repaint();
