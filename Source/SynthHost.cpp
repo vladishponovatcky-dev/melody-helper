@@ -232,7 +232,8 @@ void SynthSlot::restoreState (const juce::XmlElement& e)
 
 // ================= Окно синта =================
 SynthWindow::SynthWindow (juce::AudioPluginInstance& p, std::function<void()> onClose)
-    : juce::DocumentWindow (p.getName(), juce::Colour (0xff22252b), juce::DocumentWindow::closeButton), closeFn (std::move (onClose))
+    : juce::DocumentWindow (p.getName(), juce::Colour (0xff22252b), juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton),
+      closeFn (std::move (onClose))
 {
     setUsingNativeTitleBar (true);
     if (auto* ed = p.createEditorIfNeeded()) setContentOwned (ed, true);
@@ -242,8 +243,10 @@ SynthWindow::SynthWindow (juce::AudioPluginInstance& p, std::function<void()> on
         gen->setSize (500, 400);
         setContentOwned (gen, true);
     }
-    setAlwaysOnTop (true);
+    // обычное окно: не поверх всех программ, его можно свернуть и закрыть крестиком
+    setAlwaysOnTop (false);
     setResizable (false, false);
     centreWithSize (getWidth(), getHeight());
     setVisible (true);
+    toFront (true);
 }

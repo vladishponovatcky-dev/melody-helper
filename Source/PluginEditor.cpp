@@ -1154,7 +1154,12 @@ void MelodyHelperEditor::openSynthWindow (bool chordsSlot)
     auto& slot = chordsSlot ? proc.chordSlot : proc.melSlot;
     auto& win = chordsSlot ? chordWin : melWin;
     if (slot.getInstance() == nullptr) return;
-    if (win != nullptr) { win->toFront (true); return; }
+    if (win != nullptr)
+    {
+        if (win->isMinimised()) win->setMinimised (false);
+        win->toFront (true);
+        return;
+    }
     juce::Component::SafePointer<MelodyHelperEditor> safe (this);
     win = std::make_unique<SynthWindow> (*slot.getInstance(), [safe, chordsSlot]
     {
