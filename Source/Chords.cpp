@@ -165,4 +165,77 @@ NoteList toNotes (const ChordList& chords, int keyRoot, bool minor, float veloci
             out.push_back ({ p, c.start, std::max (0.1, c.length - 0.02), velocity, 2 });
     return out;
 }
+
+juce::StringArray styleNames()
+{
+    return { juce::String::fromUTF8 ("Ровно (держать)"), juce::String::fromUTF8 ("Пульс 1/4"), juce::String::fromUTF8 ("Пульс 1/8"),
+             juce::String::fromUTF8 ("Синкопа 3-3-2"), juce::String::fromUTF8 ("Арпеджио вверх"), juce::String::fromUTF8 ("Арпеджио вниз"),
+             juce::String::fromUTF8 ("Вверх-вниз"), juce::String::fromUTF8 ("Ломаное 1/16"), juce::String::fromUTF8 ("Альберти"),
+             juce::String::fromUTF8 ("Бас + аккорд") };
+}
+
+NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style)
+{
+    if (style <= 0) return toNotes (chords, keyRoot, minor, velocity);
+    NoteList out;
+    auto add = [&] (int p, double t, double len, double end, float v)
+    {
+        len = std::min (len, end - t - 0.01);
+        if (len > 0.04) out.push_back ({ juce::jlimit (24, 108, p), t, len, juce::jlimit (0.05f, 1.0f, v), 2 });
+    };
+    for (auto& c : chords)
+    {
+        auto tones = pitches (c, keyRoot, minor);
+        std::sort (tones.begin(), tones.end());
+        if (tones.empty()) continue;
+        const double s0 = c.start, end = c.start + c.length;
+        const float acc = velocity * 1.1f, soft = velocity * 0.85f;
+        auto block = [&] (double t, double len, float v) { for (int p : tones) add (p, t, len, end, v); };
+        // узор из нот аккорда (две октавы): индексы по порядку
+        std::vector<int> two (tones);
+        for (int p : tones) two.push_back (p + 12);
+        auto line = [&] (const std::vector<int>& idx, double step)
+        {
+            int k = 0;
+            for (double t = s0; t < end - 1e-6; t += step, ++k)
+            {
+                const int i = idx[(size_t) k % idx.size()];
+                const bool on = std::abs (std::fmod (t, 1.0)) < 1e-6;
+                add (two[(size_t) juce::jlimit (0, (int) two.size() - 1, i)], t, step * 0.95, end, on ? acc : soft);
+            }
+        };
+        const int n = (int) tones.size();
+        switch (style)
+        {
+            case 1: for (double t = s0; t < end - 1e-6; t += 1.0) block (t, 0.9, std::abs (std::fmod (t, 2.0)) < 1e-6 ? acc : soft); break;
+            case 2: for (double t = s0; t < end - 1e-6; t += 0.5) block (t, 0.42, std::abs (std::fmod (t, 1.0)) < 1e-6 ? acc : soft); break;
+            case 3:
+            {
+                static const double hits[] = { 0.0, 0.75, 1.5, 2.0, 2.75, 3.5 };
+                for (double bar = s0; bar < end - 1e-6; bar += 4.0)
+                    for (double h : hits) if (bar + h < end - 1e-6) block (bar + h, 0.6, h == 0.0 || h == 2.0 ? acc : soft);
+                break;
+            }
+            case 4: { std::vector<int> idx; for (int i = 0; i <= n; ++i) idx.push_back (i); line (idx, 0.5); break; }
+            case 5: { std::vector<int> idx; for (int i = n; i >= 0; --i) idx.push_back (i); line (idx, 0.5); break; }
+            case 6: { std::vector<int> idx; for (int i = 0; i <= n; ++i) idx.push_back (i); for (int i = n - 1; i > 0; --i) idx.push_back (i); line (idx, 0.5); break; }
+            case 7: line ({ 0, 2, 1, n }, 0.25); break;
+            case 8: line ({ 0, n - 1, 1, n - 1 }, 0.5); break;
+            case 9:
+            {
+                std::vector<int> upper (tones.begin() + 1, tones.end());
+                upper.push_back (tones[0] + 12);
+                for (double t = s0; t < end - 1e-6; t += 1.0)
+                {
+                    const bool bass = std::abs (std::fmod (t - s0, 2.0)) < 1e-6;
+                    if (bass) add (tones[0] - 12, t, 1.0, end, acc);
+                    else for (int p : upper) add (p, t, 0.85, end, soft);
+                }
+                break;
+            }
+            default: block (s0, c.length - 0.02, velocity); break;
+        }
+    }
+    return out;
+}
 }

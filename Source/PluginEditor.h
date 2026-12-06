@@ -60,6 +60,10 @@ private:
     PianoRollView roll;
     ChordLane chordLane;
     juce::TextButton chordGenBtn, arpBtn, melGenBtn, chordIdeasBtn;
+    juce::ComboBox chordStyleBox;          // аккорды: ровно / узором
+    NoteList chordNotes (const ChordList& c, float vel) const;
+    int shown = -1;                        // что сейчас на экране: -1 оригинал, иначе индекс варианта
+    void togglePlay();
     juce::ToggleButton chordsToggle;
     juce::Slider advSlider;
     juce::Label chordsTitle, advLeft, advRight;

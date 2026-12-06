@@ -11,4 +11,7 @@ namespace Chords
     // аккорды под мелодию: по одному на такт, adventurous 0..1
     ChordList generate (const NoteList& melody, const Analysis& a, double adventurous, juce::int64 seed);
     NoteList toNotes (const ChordList& chords, int keyRoot, bool minor, float velocity = 0.55f);
+    // как играть аккорды: 0 — ровно (держатся весь участок), остальные — узором из тех же нот
+    juce::StringArray styleNames();
+    NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style);
 }

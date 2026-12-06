@@ -93,6 +93,7 @@ public:
     std::atomic<bool> drumsOn { false };
     std::atomic<int> drumKit { 0 };
     std::atomic<int> drumMask { 0xF };       // биты: 1 кик, 2 снейр, 4 клэп, 8 хэты
+    std::atomic<int> chordStyle { 0 };       // как играть аккорды: 0 ровно, 1.. узоры (Chords::styleNames)
     std::atomic<int> drumStyle { 0 };        // семейство жанра 0..5 (+ особые)
     std::atomic<float> drumLevel { 0.8f };
     juce::AudioParameterFloat* volume = nullptr; // громкость, дБ

@@ -592,6 +592,7 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("key", keyChoice.load());
     xml.setAttribute ("octaves", octaves.load());
     xml.setAttribute ("chordsInPreview", chordsInPreview.load());
+    xml.setAttribute ("chordStyle", chordStyle.load());
     xml.setAttribute ("adventurous", (double) adventurous.load());
     xml.setAttribute ("soundsVersion", 5);
     xml.setAttribute ("melodyOn", melodyOn.load());
@@ -642,6 +643,7 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         keyChoice.store (xml->getIntAttribute ("key", 0));
         octaves.store (xml->getIntAttribute ("octaves", 0));
         chordsInPreview.store (xml->getBoolAttribute ("chordsInPreview", true));
+        chordStyle.store (juce::jlimit (0, Chords::styleNames().size() - 1, xml->getIntAttribute ("chordStyle", 0)));
         adventurous.store ((float) xml->getDoubleAttribute ("adventurous", 0.3));
         // звуки поменялись в 0.5 — старые номера не переносим
         const bool newSounds = xml->getIntAttribute ("soundsVersion", 0) >= 5;

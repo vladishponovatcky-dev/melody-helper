@@ -455,6 +455,37 @@ int main()
                                        && ! z2.session.variants[(size_t) si].chords.empty() && z2.session.variants[(size_t) si].mood == 1;
                 std::cout << "Раздел сохранён в проекте: " << moodSaved << "\n";
                 if (! moodSaved) return 1;
+                // Play / Стоп: играет то, что на экране, выбор не меняется
+                juce::TextButton* playB = nullptr;
+                for (auto* c : ed->getChildren()) if (auto* b = dynamic_cast<juce::TextButton*> (c)) if (b->getButtonText() == "Play") playB = b;
+                if (playB == nullptr) { std::cout << "нет кнопки Play\n"; return 1; }
+                z.stopPreview();
+                const int selBefore = z.session.selected;
+                playB->onClick();
+                const bool started = z.isPreviewing() && z.session.selected == selBefore && z.session.playing == selBefore;
+                playB->onClick();
+                const bool stopped = ! z.isPreviewing() && z.session.selected == selBefore;
+                std::cout << "Play/Стоп: старт " << started << ", стоп " << stopped << "\n";
+                if (! started || ! stopped) return 1;
+                // аккорды узором: те же ноты аккорда, другой ритм
+                const auto& a = z.session.analysis;
+                auto flat = Chords::render (z.session.chords, a.keyRoot, a.minor, 0.6f, 0);
+                bool allOk = true; size_t maxN = 0;
+                for (int st = 1; st < Chords::styleNames().size(); ++st)
+                {
+                    auto pat = Chords::render (z.session.chords, a.keyRoot, a.minor, 0.6f, st);
+                    maxN = std::max (maxN, pat.size());
+                    for (auto& n : pat)
+                    {
+                        const Chord* ch = nullptr;
+                        for (auto& c : z.session.chords) if (n.start >= c.start - 1e-6 && n.start < c.start + c.length - 1e-6) ch = &c;
+                        bool inChord = false;
+                        if (ch != nullptr) for (int p : Chords::pitches (*ch, a.keyRoot, a.minor)) inChord = inChord || (p - n.pitch) % 12 == 0;
+                        if (! inChord || n.start + n.length > ch->start + ch->length + 1e-6) { allOk = false; std::cout << "  стиль " << st << " нота " << n.pitch << " @" << n.start << "\n"; break; }
+                    }
+                }
+                std::cout << "Узоры аккордов: ровно " << flat.size() << " нот, узором до " << maxN << ", все ноты из аккорда " << allOk << "\n";
+                if (! allOk || maxN <= flat.size()) return 1;
             }
             if (auto* shotPath = std::getenv ("MH_SHOT"))
             {

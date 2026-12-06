@@ -2,41 +2,44 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "BinaryData.h"
 
-// Тема «рэк»: тёмный металл, модули с цветными заголовками, ручки, фейдеры, экраны. Шрифт Inter (OFL).
+// Тема «железо»: светлая крашеная панель, чёрные ручки, тёмные экраны с оранжевой графикой. Шрифт Inter (OFL).
 namespace Theme
 {
     inline juce::Colour bg, bgTop, bgBottom, card, cardBorder, field, fieldHover, panel, screen;
     inline juce::Colour accent, accentSoft, accentText, text, dim, faint;
     inline juce::Colour chordTop, chordBottom, removeCol, addCol, moveCol, newCol;
-    // цвета модулей
-    inline const juce::Colour voiceCol (0xffff7a45), harmonyCol (0xffff4f9a), chordCol (0xff3fa9ff),
-                              ideasCol (0xffffc23d), soundCol (0xffa77bff), recCol (0xffff3b3b);
+    inline juce::Colour ink, inkDim;      // надписи на светлой панели (text/dim — на тёмных экранах)
+    // цвета модулей: одна оранжевая семья, как на железе
+    inline const juce::Colour voiceCol (0xffff6a1f), harmonyCol (0xffe0561f), chordCol (0xffff7a2e),
+                              ideasCol (0xffff9a1f), soundCol (0xffee5a24), recCol (0xffe8322a);
     inline bool dark = true;
 
     inline void apply (bool = true)
     {
         dark = true;
-        bg = juce::Colour (0xff17191d);
-        bgTop = juce::Colour (0xff23262c);
-        bgBottom = juce::Colour (0xff141619);
-        card = juce::Colour (0xff24272d);
-        cardBorder = juce::Colour (0xff353941);
-        field = juce::Colour (0xff2e3138);
-        fieldHover = juce::Colour (0xff383c44);
-        panel = juce::Colour (0xff111316);      // экран piano roll / списков
-        screen = juce::Colour (0xff0e1013);
-        accent = chordCol;
-        accentSoft = juce::Colour (0xff1d3550);
+        bg = juce::Colour (0xffdedad3);
+        bgTop = juce::Colour (0xffece9e4);
+        bgBottom = juce::Colour (0xffd2cdc5);
+        card = juce::Colour (0xffe8e4de);
+        cardBorder = juce::Colour (0xffb3aca2);
+        field = juce::Colour (0xffe9e5df);
+        fieldHover = juce::Colour (0xfff3f0eb);
+        panel = juce::Colour (0xff1e1d1b);      // экран piano roll
+        screen = juce::Colour (0xff1a1917);     // экраны: списки, дисплеи
+        accent = juce::Colour (0xffff6a1f);
+        accentSoft = juce::Colour (0xff4a2a19);
         accentText = juce::Colours::white;
-        text = juce::Colour (0xffe9ebef);
-        dim = juce::Colour (0xff8c929d);
-        faint = juce::Colour (0xff4a4f58);
-        chordTop = juce::Colour (0xff2b2f37);
-        chordBottom = juce::Colour (0xff23262d);
-        removeCol = juce::Colour (0xffff6b6b);
-        addCol = juce::Colour (0xff3ddc97);
-        moveCol = chordCol;
-        newCol = soundCol;
+        text = juce::Colour (0xfff3ece2);       // на тёмном экране
+        dim = juce::Colour (0xffa59c90);
+        faint = juce::Colour (0xff5a554e);
+        ink = juce::Colour (0xff262421);        // на светлой панели
+        inkDim = juce::Colour (0xff6e675e);
+        chordTop = juce::Colour (0xff2b2a27);
+        chordBottom = juce::Colour (0xff232220);
+        removeCol = juce::Colour (0xffff5a4e);
+        addCol = juce::Colour (0xff8fd18a);
+        moveCol = accent;
+        newCol = juce::Colour (0xffffc477);
     }
 
     // ---- шрифты ----
@@ -65,13 +68,13 @@ namespace Theme
     {
         juce::Path p;
         p.addRoundedRectangle (r, radius);
-        juce::DropShadow (juce::Colours::black.withAlpha (0.45f), 12, { 0, 3 }).drawForPath (g, p);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a2d34), r.getX(), r.getY(),
-                                                 juce::Colour (0xff1f2227), r.getX(), r.getBottom(), false));
+        juce::DropShadow (juce::Colours::black.withAlpha (0.22f), 14, { 0, 4 }).drawForPath (g, p);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff1eee9), r.getX(), r.getY(),
+                                                 juce::Colour (0xffdfdad2), r.getX(), r.getBottom(), false));
         g.fillPath (p);
-        g.setColour (juce::Colours::white.withAlpha (0.06f));   // светлая кромка сверху
-        g.drawLine (r.getX() + radius, r.getY() + 0.5f, r.getRight() - radius, r.getY() + 0.5f, 1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.setColour (juce::Colours::white.withAlpha (0.85f));   // светлая кромка сверху
+        g.drawLine (r.getX() + radius, r.getY() + 1.0f, r.getRight() - radius, r.getY() + 1.0f, 1.0f);
+        g.setColour (juce::Colour (0xffa9a197));
         g.strokePath (p, juce::PathStrokeType (1.0f));
     }
 
@@ -86,7 +89,7 @@ namespace Theme
             g.setColour (c.withAlpha (0.35f));
             g.strokePath (arc, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
-        g.setColour (on ? c : faint);
+        g.setColour (on ? c : inkDim.withAlpha (0.6f));
         g.strokePath (arc, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.drawLine (cx, cy - rad - 1.0f, cx, cy - rad * 0.2f, 1.7f);
     }
@@ -97,26 +100,46 @@ namespace Theme
         auto r = ri.toFloat();
         drawCard (g, r);
         auto head = r.removeFromTop (30.0f).reduced (10.0f, 0.0f);
-        drawPower (g, head.removeFromLeft (18.0f), c, true);
-        head.removeFromLeft (6.0f);
+        // светодиод
+        auto led = head.removeFromLeft (10.0f).withSizeKeepingCentre (7.0f, 7.0f);
+        juce::Path lp; lp.addEllipse (led.expanded (2.0f));
+        juce::DropShadow (c.withAlpha (0.8f), 8, {}).drawForPath (g, lp);
         g.setColour (c);
-        g.setFont (fontCaps (12.5f));
+        g.fillEllipse (led);
+        g.setColour (juce::Colours::white.withAlpha (0.6f));
+        g.fillEllipse (led.reduced (2.2f).translated (-0.6f, -0.6f));
+        head.removeFromLeft (8.0f);
+        g.setColour (ink);
+        g.setFont (fontCaps (12.0f));
         g.drawText (title.toUpperCase(), head, juce::Justification::centredLeft, false);
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
-        g.fillRect (r.getX() + 1.0f, r.getY(), r.getWidth() - 2.0f, 1.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.04f));
-        g.fillRect (r.getX() + 1.0f, r.getY() + 1.0f, r.getWidth() - 2.0f, 1.0f);
+        // три оранжевых стрелки справа — как маркировка на корпусе
+        for (int i = 0; i < 3; ++i)
+        {
+            const float x = head.getRight() - 6.0f - (float) i * 9.0f, y = head.getCentreY();
+            juce::Path t; t.addTriangle (x - 3.5f, y + 3.0f, x + 3.5f, y + 3.0f, x, y - 3.0f);
+            g.setColour (c.withAlpha (1.0f - (float) i * 0.25f));
+            g.fillPath (t);
+        }
+        // гравированная линия под заголовком
+        g.setColour (juce::Colours::black.withAlpha (0.13f));
+        g.fillRect (r.getX() + 10.0f, r.getY(), r.getWidth() - 20.0f, 1.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.7f));
+        g.fillRect (r.getX() + 10.0f, r.getY() + 1.0f, r.getWidth() - 20.0f, 1.0f);
     }
 
     // Экран (тёмное углубление)
     inline void drawScreen (juce::Graphics& g, juce::Rectangle<float> r, float radius = 6.0f)
     {
+        // светлая фаска вокруг, как утопленное стекло в корпусе
+        g.setColour (juce::Colours::white.withAlpha (0.8f));
+        g.drawRoundedRectangle (r.expanded (1.0f).translated (0.0f, 0.6f), radius + 1.0f, 1.0f);
         g.setColour (screen);
         g.fillRoundedRectangle (r, radius);
-        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.45f), r.getX(), r.getY(),
+                                                 juce::Colours::transparentBlack, r.getX(), r.getY() + 8.0f, false));
+        g.fillRoundedRectangle (r.withHeight (juce::jmin (10.0f, r.getHeight())), radius);
+        g.setColour (juce::Colour (0xff0d0c0b));
         g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
-        g.setColour (juce::Colours::white.withAlpha (0.05f));
-        g.drawLine (r.getX() + radius, r.getBottom() - 0.5f, r.getRight() - radius, r.getBottom() - 0.5f, 1.0f);
     }
 
     // Свойства компонентов: "style" (primary / ghost / rec), "icon" (play/stop/plus/minus/rec/left/right), "colour"
@@ -138,22 +161,22 @@ namespace Theme
         {
             setColourScheme ({ bg, card, card, cardBorder, text, accent, accentText, accent, text });
             setColour (juce::TextButton::buttonColourId, field);
-            setColour (juce::TextButton::textColourOffId, text);
+            setColour (juce::TextButton::textColourOffId, ink);
             setColour (juce::ComboBox::backgroundColourId, screen);
             setColour (juce::ComboBox::textColourId, text);
             setColour (juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
-            setColour (juce::ComboBox::arrowColourId, dim);
-            setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff202328));
+            setColour (juce::ComboBox::arrowColourId, accent);
+            setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff22211f));
             setColour (juce::PopupMenu::textColourId, text);
             setColour (juce::PopupMenu::headerTextColourId, dim);
             setColour (juce::PopupMenu::highlightedBackgroundColourId, accentSoft);
             setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
-            setColour (juce::ToggleButton::textColourId, text);
-            setColour (juce::Label::textColourId, text);
-            setColour (juce::Slider::textBoxTextColourId, dim);
+            setColour (juce::ToggleButton::textColourId, ink);
+            setColour (juce::Label::textColourId, ink);
+            setColour (juce::Slider::textBoxTextColourId, inkDim);
             setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-            setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff2c3038));
+            setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff2a2825));
             setColour (juce::TooltipWindow::textColourId, juce::Colours::white);
             setColour (juce::TooltipWindow::outlineColourId, juce::Colours::transparentBlack);
             setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
@@ -164,10 +187,10 @@ namespace Theme
             setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
             setColour (juce::TextEditor::highlightColourId, accent.withAlpha (0.3f));
             setColour (juce::CaretComponent::caretColourId, accent);
-            setColour (juce::AlertWindow::backgroundColourId, juce::Colour (0xff22252b));
+            setColour (juce::AlertWindow::backgroundColourId, juce::Colour (0xff262422));
             setColour (juce::AlertWindow::textColourId, text);
             setColour (juce::AlertWindow::outlineColourId, cardBorder);
-            setColour (juce::ResizableWindow::backgroundColourId, juce::Colour (0xff22252b));
+            setColour (juce::ResizableWindow::backgroundColourId, juce::Colour (0xff262422));
         }
 
         juce::Typeface::Ptr getTypefaceForFont (const juce::Font& f) override
@@ -211,22 +234,36 @@ namespace Theme
             if (style == "primary")
             {
                 auto fill = c;
-                if (down) fill = fill.darker (0.2f); else if (over) fill = fill.brighter (0.1f);
-                juce::DropShadow (c.withAlpha (0.35f), 10, {}).drawForPath (g, p);
-                g.setGradientFill (juce::ColourGradient (fill.brighter (0.15f), r.getX(), r.getY(), fill.darker (0.15f), r.getX(), r.getBottom(), false));
+                if (down) fill = fill.darker (0.2f); else if (over) fill = fill.brighter (0.08f);
+                juce::DropShadow (c.darker (0.4f).withAlpha (0.45f), 8, { 0, 2 }).drawForPath (g, p);
+                g.setGradientFill (juce::ColourGradient (fill.brighter (0.18f), r.getX(), r.getY(), fill.darker (0.12f), r.getX(), r.getBottom(), false));
                 g.fillPath (p);
+                g.setColour (juce::Colours::white.withAlpha (down ? 0.1f : 0.35f));
+                g.drawLine (r.getX() + rad, r.getY() + 1.0f, r.getRight() - rad, r.getY() + 1.0f, 1.0f);
+                g.setColour (c.darker (0.45f));
+            }
+            else if (style == "dark")
+            {
+                const auto top = down ? juce::Colour (0xff141312) : (over ? juce::Colour (0xff3a3835) : juce::Colour (0xff2e2c2a));
+                juce::DropShadow (juce::Colours::black.withAlpha (0.35f), 6, { 0, 2 }).drawForPath (g, p);
+                g.setGradientFill (juce::ColourGradient (top, r.getX(), r.getY(), juce::Colour (0xff161514), r.getX(), r.getBottom(), false));
+                g.fillPath (p);
+                g.setColour (juce::Colours::white.withAlpha (down ? 0.03f : 0.12f));
+                g.drawLine (r.getX() + rad, r.getY() + 1.0f, r.getRight() - rad, r.getY() + 1.0f, 1.0f);
+                g.setColour (juce::Colours::black);
             }
             else
             {
-                const auto top = down ? juce::Colour (0xff25282e) : (over ? juce::Colour (0xff40444d) : juce::Colour (0xff383b43));
-                const auto bot = down ? juce::Colour (0xff2c2f36) : (over ? juce::Colour (0xff30333a) : juce::Colour (0xff2a2d33));
-                juce::DropShadow (juce::Colours::black.withAlpha (0.5f), 4, { 0, 1 }).drawForPath (g, p);
+                // светлая клавиша, как на корпусе
+                const auto top = down ? juce::Colour (0xffd5d0c8) : (over ? juce::Colour (0xfffbfaf8) : juce::Colour (0xfff5f3ef));
+                const auto bot = down ? juce::Colour (0xffe2ded7) : (over ? juce::Colour (0xffe8e4dd) : juce::Colour (0xffdfdad2));
+                if (! down) juce::DropShadow (juce::Colours::black.withAlpha (0.22f), 5, { 0, 2 }).drawForPath (g, p);
                 g.setGradientFill (juce::ColourGradient (top, r.getX(), r.getY(), bot, r.getX(), r.getBottom(), false));
                 g.fillPath (p);
-                g.setColour (juce::Colours::white.withAlpha (down ? 0.02f : 0.07f));
-                g.drawLine (r.getX() + rad, r.getY() + 0.7f, r.getRight() - rad, r.getY() + 0.7f, 1.0f);
+                g.setColour (juce::Colours::white.withAlpha (down ? 0.2f : 0.95f));
+                g.drawLine (r.getX() + rad, r.getY() + 1.0f, r.getRight() - rad, r.getY() + 1.0f, 1.0f);
+                g.setColour (juce::Colour (0xff9e968b));
             }
-            g.setColour (juce::Colours::black.withAlpha (0.7f));
             g.strokePath (p, juce::PathStrokeType (1.0f));
         }
 
@@ -238,7 +275,7 @@ namespace Theme
             if (style == "rec") return;
             const auto icon = b.getProperties()["icon"].toString();
             const auto mc = colourOf (b, accent);
-            juce::Colour c = style == "primary" ? juce::Colour (0xff101215) : text;
+            juce::Colour c = style == "primary" ? juce::Colours::white : (style == "dark" ? juce::Colour (0xfff3ece2) : ink);
             if (! b.isEnabled()) c = c.withMultipliedAlpha (0.45f);
             auto r = b.getLocalBounds().toFloat().reduced (6.0f, 0.0f);
             auto f = getTextButtonFont (b, b.getHeight());
@@ -250,7 +287,7 @@ namespace Theme
             const float cy = r.getCentreY();
             if (icon.isNotEmpty())
             {
-                g.setColour (style == "primary" ? c : (icon == "play" || icon == "stop" ? mc : c));
+                g.setColour (style == "primary" ? c : (icon == "play" || icon == "stop" || icon == "plus" ? mc : c));
                 juce::Path p;
                 if (icon == "play")       p.addTriangle (x, cy - 5.0f, x, cy + 5.0f, x + 8.5f, cy);
                 else if (icon == "stop")  p.addRoundedRectangle (x, cy - 4.5f, 9.0f, 9.0f, 1.5f);
@@ -291,20 +328,35 @@ namespace Theme
             if (b.getProperties()["style"].toString() == "chip")
             {
                 auto cr = r.reduced (1.5f, 1.0f);
-                g.setColour (on ? c.withAlpha (0.22f) : juce::Colour (0xff1a1c20));
+                g.setColour (on ? c : (over ? juce::Colour (0xfff7f5f2) : juce::Colour (0xffece8e2)));
                 g.fillRoundedRectangle (cr, cr.getHeight() * 0.5f);
-                g.setColour (on ? c : (over ? faint.brighter (0.2f) : faint));
+                g.setColour (on ? c.darker (0.3f) : juce::Colour (0xffa9a197));
                 g.drawRoundedRectangle (cr, cr.getHeight() * 0.5f, 1.0f);
-                g.setColour (on ? text : dim);
+                g.setColour (on ? juce::Colours::white : ink);
                 g.setFont (fontMed (11.0f));
                 g.drawText (b.getButtonText(), cr, juce::Justification::centred, false);
                 return;
             }
-            auto icon = juce::Rectangle<float> (r.getX() + 1.0f, r.getCentreY() - 9.0f, 18.0f, 18.0f);
-            drawPower (g, icon, c, on);
-            g.setColour (on ? text : (over ? text.withAlpha (0.8f) : dim));
+            // маленький тумблер: тёмный паз, металлический рычажок, оранжевый огонёк когда включено
+            auto slot = juce::Rectangle<float> (r.getX() + 1.0f, r.getCentreY() - 7.0f, 26.0f, 14.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.8f));
+            g.drawRoundedRectangle (slot.translated (0.0f, 0.8f), 7.0f, 1.0f);
+            g.setColour (on ? c.darker (0.35f) : juce::Colour (0xff2a2826));
+            g.fillRoundedRectangle (slot, 7.0f);
+            if (on)
+            {
+                g.setColour (c.withAlpha (0.9f));
+                g.fillRoundedRectangle (slot.reduced (1.5f), 5.5f);
+            }
+            auto knob = juce::Rectangle<float> (on ? slot.getRight() - 13.0f : slot.getX() + 1.0f, slot.getY() + 1.0f, 12.0f, 12.0f);
+            juce::Path kp; kp.addEllipse (knob);
+            juce::DropShadow (juce::Colours::black.withAlpha (0.5f), 3, { 0, 1 }).drawForPath (g, kp);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffdfcfa), knob.getX(), knob.getY(),
+                                                     juce::Colour (0xffb9b2a8), knob.getX(), knob.getBottom(), false));
+            g.fillEllipse (knob);
+            g.setColour (on ? ink : (over ? ink.withAlpha (0.85f) : inkDim));
             g.setFont (fontMed (12.5f));
-            g.drawText (b.getButtonText(), r.withTrimmedLeft (24.0f), juce::Justification::centredLeft, true);
+            g.drawText (b.getButtonText(), r.withTrimmedLeft (33.0f), juce::Justification::centredLeft, true);
         }
 
         // ---- выпадающие списки: «дисплей» ----
@@ -322,7 +374,7 @@ namespace Theme
             p.startNewSubPath (ax - 3.5f, ay - 1.5f);
             p.lineTo (ax, ay + 2.0f);
             p.lineTo (ax + 3.5f, ay - 1.5f);
-            g.setColour (colourOf (box, dim));
+            g.setColour (colourOf (box, accent));
             g.strokePath (p, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         juce::Font getComboBoxFont (juce::ComboBox& b) override { return fontMed (juce::jmin (12.5f, b.getHeight() * 0.5f)); }
@@ -336,7 +388,7 @@ namespace Theme
         juce::Font getPopupMenuFont() override { return font (13.5f); }
         void drawPopupMenuBackground (juce::Graphics& g, int w, int h) override
         {
-            g.fillAll (juce::Colour (0xff202328));
+            g.fillAll (juce::Colour (0xff22211f));
             g.setColour (cardBorder);
             g.drawRect (0, 0, w, h);
         }
@@ -347,7 +399,7 @@ namespace Theme
             g.drawText (name.toUpperCase(), area.reduced (12, 0).withTrimmedTop (4), juce::Justification::centredLeft, true);
         }
 
-        // ---- ручки ----
+        // ---- ручки: чёрные, с рифлёной юбкой и шкалой точек ----
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s) override
         {
             const auto c = colourOf (s, accent);
@@ -355,32 +407,47 @@ namespace Theme
             auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).withSizeKeepingCentre (d, d);
             const float cx = r.getCentreX(), cy = r.getCentreY(), rad = d * 0.5f;
             const float ang = a0 + pos * (a1 - a0);
-            // дорожка и значение
-            juce::Path track; track.addCentredArc (cx, cy, rad - 2.0f, rad - 2.0f, 0.0f, a0, a1, true);
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
-            g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            juce::Path val; val.addCentredArc (cx, cy, rad - 2.0f, rad - 2.0f, 0.0f, a0, ang, true);
-            g.setColour (c.withAlpha (0.3f));
-            g.strokePath (val, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour (c);
-            g.strokePath (val, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            // корпус
-            auto body = r.reduced (d * 0.17f);
+            // шкала: точки по кругу, пройденные — оранжевые
+            const int dots = d > 80.0f ? 21 : 11;
+            for (int i = 0; i < dots; ++i)
+            {
+                const float t = (float) i / (float) (dots - 1);
+                const float a = a0 + t * (a1 - a0);
+                const float dr = d > 80.0f ? 1.8f : 1.4f;
+                g.setColour (t <= pos + 1e-4f ? c : ink.withAlpha (0.35f));
+                g.fillEllipse (cx + std::sin (a) * (rad - 2.0f) - dr, cy - std::cos (a) * (rad - 2.0f) - dr, dr * 2.0f, dr * 2.0f);
+            }
+            // юбка
+            auto body = r.reduced (d * 0.13f);
             juce::Path bp; bp.addEllipse (body);
-            juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 8, { 0, 3 }).drawForPath (g, bp);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a4e57), body.getX(), body.getY(),
-                                                     juce::Colour (0xff1c1e23), body.getRight(), body.getBottom(), false));
+            juce::DropShadow (juce::Colours::black.withAlpha (0.45f), (int) (d * 0.12f) + 4, { 0, (int) (d * 0.05f) + 2 }).drawForPath (g, bp);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3b3936), body.getX(), body.getY(),
+                                                     juce::Colour (0xff0c0b0b), body.getRight(), body.getBottom(), false));
             g.fillEllipse (body);
-            auto cap = body.reduced (body.getWidth() * 0.09f);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3e46), cap.getX(), cap.getY(),
-                                                     juce::Colour (0xff25282e), cap.getX(), cap.getBottom(), false));
+            // рифление
+            const int ribs = 28;
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            for (int i = 0; i < ribs; ++i)
+            {
+                const float a = ang + juce::MathConstants<float>::twoPi * (float) i / (float) ribs;
+                const float r0 = body.getWidth() * 0.43f, r1 = body.getWidth() * 0.5f - 1.0f;
+                g.drawLine (cx + std::sin (a) * r0, cy - std::cos (a) * r0, cx + std::sin (a) * r1, cy - std::cos (a) * r1, 1.0f);
+            }
+            // верх
+            auto cap = body.reduced (body.getWidth() * 0.13f);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2f2d2b), cap.getX(), cap.getY(),
+                                                     juce::Colour (0xff121110), cap.getX(), cap.getBottom(), false));
             g.fillEllipse (cap);
-            g.setColour (juce::Colours::white.withAlpha (0.08f));
-            g.drawEllipse (cap.reduced (0.5f), 1.0f);
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.16f), cap.getCentreX(), cap.getY(),
+                                                     juce::Colours::transparentWhite, cap.getCentreX(), cap.getCentreY(), false));
+            g.fillEllipse (cap.reduced (cap.getWidth() * 0.06f));
+            g.setColour (juce::Colours::black.withAlpha (0.8f));
+            g.drawEllipse (cap, 1.0f);
             // указатель
-            const float r0 = cap.getWidth() * 0.12f, r1 = cap.getWidth() * 0.44f;
-            g.setColour (juce::Colours::white.withAlpha (0.92f));
-            g.drawLine (cx + std::sin (ang) * r0, cy - std::cos (ang) * r0, cx + std::sin (ang) * r1, cy - std::cos (ang) * r1, 2.2f);
+            const float r0 = cap.getWidth() * 0.18f, r1 = cap.getWidth() * 0.46f;
+            g.setColour (juce::Colours::white.withAlpha (0.95f));
+            g.drawLine (cx + std::sin (ang) * r0, cy - std::cos (ang) * r0, cx + std::sin (ang) * r1, cy - std::cos (ang) * r1,
+                        juce::jmax (2.0f, d * 0.025f));
         }
 
         // ---- фейдеры (вертикальные) и тонкие горизонтальные ----
@@ -392,24 +459,24 @@ namespace Theme
             {
                 const float cx = (float) x + (float) w * 0.5f;
                 juce::Rectangle<float> groove (cx - 2.0f, (float) y, 4.0f, (float) h);
-                g.setColour (juce::Colours::black.withAlpha (0.7f));
+                g.setColour (juce::Colour (0xff1c1b19));
                 g.fillRoundedRectangle (groove, 2.0f);
-                g.setColour (c.withAlpha (0.85f));
+                g.setColour (c.withAlpha (0.9f));
                 g.fillRoundedRectangle (groove.withTop (pos), 2.0f);
                 for (int i = 0; i <= 8; ++i)   // риски
                 {
                     const float ty = (float) y + (float) h * (float) i / 8.0f;
-                    g.setColour (juce::Colours::white.withAlpha (0.12f));
+                    g.setColour (ink.withAlpha (0.35f));
                     g.fillRect (cx - 12.0f, ty, 5.0f, 1.0f);
                     g.fillRect (cx + 7.0f, ty, 5.0f, 1.0f);
                 }
                 juce::Rectangle<float> capR (cx - 12.0f, pos - 7.0f, 24.0f, 14.0f);
                 juce::Path cp; cp.addRoundedRectangle (capR, 3.0f);
-                juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 6, { 0, 2 }).drawForPath (g, cp);
-                g.setGradientFill (juce::ColourGradient (juce::Colour (0xff5a5e67), capR.getX(), capR.getY(),
-                                                         juce::Colour (0xff2c2f35), capR.getX(), capR.getBottom(), false));
+                juce::DropShadow (juce::Colours::black.withAlpha (0.45f), 6, { 0, 2 }).drawForPath (g, cp);
+                g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3835), capR.getX(), capR.getY(),
+                                                         juce::Colour (0xff111010), capR.getX(), capR.getBottom(), false));
                 g.fillPath (cp);
-                g.setColour (juce::Colours::white.withAlpha (0.85f));
+                g.setColour (c);
                 g.fillRect (capR.getX() + 3.0f, capR.getCentreY() - 0.75f, capR.getWidth() - 6.0f, 1.5f);
                 return;
             }
@@ -431,7 +498,7 @@ namespace Theme
         {
             auto* l = juce::LookAndFeel_V4::createSliderTextBox (s);
             l->setFont (fontMed (11.5f));
-            l->setColour (juce::Label::textColourId, dim);
+            l->setColour (juce::Label::textColourId, inkDim);
             l->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
             l->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
             return l;

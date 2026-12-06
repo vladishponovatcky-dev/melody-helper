@@ -76,7 +76,7 @@ void PianoRollView::paint (juce::Graphics& g)
     {
         juce::Rectangle<float> nr (r.getX() + (float) n.start * beatW + 1.0f, r.getBottom() - (n.pitch - lo + 1) * rowH,
                                    juce::jmax (2.0f, (float) n.length * beatW - 2.0f), juce::jmax (2.0f, rowH - 1.0f));
-        g.setColour (Theme::addCol.withAlpha (0.22f));
+        g.setColour (Theme::text.withAlpha (0.13f));
         g.fillRoundedRectangle (nr, 3.0f);
     }
     for (auto& n : notes)
@@ -119,7 +119,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.12", juce::dontSendNotification);
+    versionLabel.setText ("0.13", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -303,14 +303,16 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
             return;
         }
         playing = -1;
+        shown = -1;
         restartPreview (false);
-        roll.setNotes (melody, analysis.lengthBeats);
+        { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
         list.repaint();
         statusLabel.setText (RU ("Играет: оригинал"), juce::dontSendNotification);
     };
-    Theme::setIcon (stopBtn, "stop");
-    stopBtn.setTooltip (RU ("Остановить прослушивание"));
-    stopBtn.onClick = [this] { playing = -2; proc.stopPreview(); statusLabel.setText (RU ("Остановлено"), juce::dontSendNotification); };
+    Theme::setIcon (stopBtn, "play");
+    stopBtn.setButtonText ("Play");
+    stopBtn.setTooltip (RU ("Play / Стоп: играет то, что сейчас на экране, ничего не переключая"));
+    stopBtn.onClick = [this] { togglePlay(); };
     saveBtn.setButtonText (RU ("Сохранить .mid"));
     saveBtn.onClick = [this]
     {
@@ -338,7 +340,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         }
         if (! chords.empty())
         {
-            auto ct = writeMidi (Chords::toNotes (chords, analysis.keyRoot, analysis.minor, 0.7f), analysis.lengthBeats, name + "_chords");
+            auto ct = writeMidi (chordNotes (chords, 0.7f), analysis.lengthBeats, name + "_chords");
             auto dest = dir.getNonexistentChildFile (ct.getFileNameWithoutExtension(), ".mid");
             if (ct.copyFileTo (dest)) { ++saved; if (! first.exists()) first = dest; }
         }
@@ -454,6 +456,19 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     Theme::setIcon (melGenBtn, "plus");
     melGenBtn.setTooltip (RU ("Сочинить новые мелодии по аккордам (работает и без записанной мелодии)"));
     melGenBtn.onClick = [this] { seed = juce::Random::getSystemRandom().nextInt64(); generateLines (false); };
+    {
+        const auto names = Chords::styleNames();
+        for (int i = 0; i < names.size(); ++i) chordStyleBox.addItem (names[i], i + 1);
+        chordStyleBox.setSelectedId (proc.chordStyle.load() + 1, juce::dontSendNotification);
+        chordStyleBox.setTooltip (RU ("Как играть аккорды: «Ровно» — держатся весь участок без пауз; узоры — те же ноты аккорда, но ритмом или по очереди (тональность не меняется)"));
+        chordStyleBox.onChange = [this]
+        {
+            proc.chordStyle.store (juce::jmax (0, chordStyleBox.getSelectedId() - 1));
+            roll.setChordNotes (chordNotes (chords, 0.55f));
+            restartPreview (true);
+        };
+        addAndMakeVisible (chordStyleBox);
+    }
     chordIdeasBtn.setButtonText (RU ("Аккорды"));
     Theme::setIcon (chordIdeasBtn, "plus");
     chordIdeasBtn.setTooltip (RU ("Варианты аккордов под мелодию: популярные прогрессии (появятся вверху списка, клик — встанут на дорожку аккордов)"));
@@ -492,7 +507,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     advLeft.setJustificationType (juce::Justification::centredRight);
     chordLane.onChanged = [this] { chords = chordLane.getChords(); chordsChanged(); };
     chordLane.onAudition = [this] (const std::vector<int>& pitches, bool on) { proc.auditionNotes (pitches, on); };
-    chordLane.onDragging = [this] { roll.setChordNotes (Chords::toNotes (chordLane.getChords(), analysis.keyRoot, analysis.minor)); };
+    chordLane.onDragging = [this] { roll.setChordNotes (chordNotes (chordLane.getChords(), 0.55f)); };
     chordLane.setTooltip (RU ("Аккорды: колесо мыши над нотами = сменить аккорд, Shift+колесо = тип, "
                               "тянуть синюю границу = длина, зажать название = послушать, ПКМ = разделить/объединить"));
     roll.topBand = chordLane.band;
@@ -516,8 +531,10 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     Theme::setColour (chordsToggle, Theme::chordCol);
     for (auto* b : std::initializer_list<juce::Component*> { &keyBox, &meterBox, &octBox }) Theme::setColour (*b, Theme::harmonyCol);
     for (auto* b : std::initializer_list<juce::Component*> { &melSoundBox, &chordSoundBox, &kitBox }) Theme::setColour (*b, Theme::soundCol);
-    Theme::setColour (origBtn, Theme::addCol);
-    Theme::setColour (stopBtn, Theme::removeCol);
+    Theme::setColour (origBtn, Theme::accent);
+    Theme::setColour (stopBtn, Theme::accent);
+    Theme::setStyle (stopBtn, "dark");
+    Theme::setStyle (sendBtn, "dark");
     themeBtn.setVisible (false);
     bpmLabel.setJustificationType (juce::Justification::topLeft);
     bpmLabel.setMinimumHorizontalScale (1.0f);
@@ -569,7 +586,7 @@ void MelodyHelperEditor::restoreFromSession()
     proc.setBarLength (bar);
     if (chords.empty()) chords = proc.getChords();
     chordLane.setChords (chords, analysis.lengthBeats, analysis.beatsPerBar, analysis.keyRoot, analysis.minor);
-    roll.setChordNotes (Chords::toNotes (chords, analysis.keyRoot, analysis.minor));
+    roll.setChordNotes (chordNotes (chords, 0.55f));
     barsLabel.setText (juce::String (analysis.bars) + RU ("\nтакт."), juce::dontSendNotification);
     updateMoodUi();
     list.updateContent();
@@ -581,7 +598,7 @@ void MelodyHelperEditor::restoreFromSession()
     else
     {
         list.deselectAllRows();
-        roll.setNotes (melody, analysis.lengthBeats);
+        { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
         details.setText (ses.details.isNotEmpty() ? ses.details
                                                   : RU ("Нажми на вариант слева, и он сразу заиграет."));
     }
@@ -607,12 +624,13 @@ void MelodyHelperEditor::applyTheme()
     lnf.refresh();
     themeBtn.setButtonText (ses.darkTheme ? RU ("Светлая") : RU ("Тёмная"));
     for (auto* l : { &title, &infoLabel, &variantsTitle, &rollTitle, &detailsTitle, &soundTitle })
-        l->setColour (juce::Label::textColourId, Theme::text);
+        l->setColour (juce::Label::textColourId, Theme::ink);
     for (auto* l : { &statusLabel, &versionLabel, &advLeft, &advRight, &volLabel, &barsLabel, &chordsTitle })
-        l->setColour (juce::Label::textColourId, Theme::dim);
-    bpmLabel.setColour (juce::Label::textColourId, Theme::harmonyCol.withAlpha (0.9f));
-    voiceStatus.setColour (juce::Label::textColourId, Theme::dim);
-    for (auto* l : { &advLabel, &strengthLabel, &drumLabel, &volLabel }) l->setColour (juce::Label::textColourId, Theme::dim);
+        l->setColour (juce::Label::textColourId, Theme::inkDim);
+    bpmLabel.setColour (juce::Label::textColourId, juce::Colour (0xffc24a14));
+    voiceStatus.setColour (juce::Label::textColourId, Theme::inkDim);
+    for (auto* l : { &advLabel, &strengthLabel, &drumLabel, &volLabel }) l->setColour (juce::Label::textColourId, Theme::inkDim);
+    updateMoodUi();
     details.applyColourToAllText (Theme::text);
     details.setColour (juce::TextEditor::textColourId, Theme::text);
     // обновить цвета у всех детей
@@ -639,18 +657,40 @@ MelodyHelperEditor::~MelodyHelperEditor()
 
 void MelodyHelperEditor::paint (juce::Graphics& g)
 {
-    // фон: тёмный металл с мягким светом сверху
+    // фон: светлая крашеная панель с тонкой «шлифовкой» и мягким светом
     g.setGradientFill (juce::ColourGradient (Theme::bgTop, 0, 0, Theme::bgBottom, 0, (float) getHeight(), false));
     g.fillAll();
-    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.035f), (float) getWidth() * 0.5f, 0.0f,
-                                             juce::Colours::transparentWhite, (float) getWidth() * 0.5f, 260.0f, true));
-    g.fillRect (getLocalBounds().withHeight (260));
+    {
+        juce::Random rr (7);
+        for (int y = 0; y < getHeight(); y += 2)
+        {
+            g.setColour ((rr.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.018f + rr.nextFloat() * 0.02f));
+            g.fillRect (0, y, getWidth(), 1);
+        }
+    }
+    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.35f), (float) getWidth() * 0.35f, 0.0f,
+                                             juce::Colours::transparentWhite, (float) getWidth() * 0.35f, 420.0f, true));
+    g.fillRect (getLocalBounds().withHeight (420));
+    // винты по углам
+    for (auto pt : { juce::Point<float> (8.0f, 8.0f), juce::Point<float> ((float) getWidth() - 8.0f, 8.0f),
+                     juce::Point<float> (8.0f, (float) getHeight() - 8.0f), juce::Point<float> ((float) getWidth() - 8.0f, (float) getHeight() - 8.0f) })
+    {
+        auto sc = juce::Rectangle<float> (9.0f, 9.0f).withCentre (pt);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff7f5f2), sc.getX(), sc.getY(), juce::Colour (0xff9d958a), sc.getRight(), sc.getBottom(), false));
+        g.fillEllipse (sc);
+        g.setColour (juce::Colour (0xff6e675e));
+        g.drawLine (sc.getX() + 2.0f, sc.getCentreY() + 1.5f, sc.getRight() - 2.0f, sc.getCentreY() - 1.5f, 1.2f);
+    }
 
     // шапка: логотип и «дисплей» жанра
     auto logo = juce::Rectangle<float> (16.0f, 14.0f, 28.0f, 28.0f);
-    g.setGradientFill (juce::ColourGradient (Theme::voiceCol, logo.getX(), logo.getY(), Theme::soundCol, logo.getRight(), logo.getBottom(), false));
+    {
+        juce::Path lp; lp.addRoundedRectangle (logo, 7.0f);
+        juce::DropShadow (Theme::accent.darker (0.5f).withAlpha (0.5f), 8, { 0, 2 }).drawForPath (g, lp);
+    }
+    g.setGradientFill (juce::ColourGradient (Theme::accent.brighter (0.2f), logo.getX(), logo.getY(), Theme::accent.darker (0.2f), logo.getRight(), logo.getBottom(), false));
     g.fillRoundedRectangle (logo, 7.0f);
-    g.setColour (juce::Colour (0xff15171a));
+    g.setColour (juce::Colour (0xff1a1917));
     const float hs[] = { 8.0f, 14.0f, 10.0f, 16.0f };
     for (int i = 0; i < 4; ++i)
         g.fillRoundedRectangle (logo.getX() + 6.0f + i * 4.5f, logo.getCentreY() + 8.0f - hs[i], 2.6f, hs[i], 1.3f);
@@ -676,9 +716,9 @@ void MelodyHelperEditor::paint (juce::Graphics& g)
         const float w = juce::GlyphArrangement::getStringWidth (Theme::fontMed (11.0f), txt) + 12.0f;
         const float tw = juce::GlyphArrangement::getStringWidth (variantsTitle.getFont(), variantsTitle.getText());
         juce::Rectangle<float> pill ((float) tb.getX() + juce::jmax (90.0f, tw + 22.0f), (float) tb.getCentreY() - 9.0f, w, 18.0f);
-        g.setColour (Theme::accentSoft);
-        g.fillRoundedRectangle (pill, 9.0f);
         g.setColour (Theme::accent);
+        g.fillRoundedRectangle (pill, 9.0f);
+        g.setColour (juce::Colours::white);
         g.setFont (Theme::fontMed (11.0f));
         g.drawText (txt, pill, juce::Justification::centred);
     }
@@ -796,7 +836,9 @@ void MelodyHelperEditor::resized()
     {
         auto c = addModule (wChord, RU ("АККОРДЫ"), Theme::chordCol);
         chordGenBtn.setBounds (c.removeFromTop (30));
-        c.removeFromTop (8);
+        c.removeFromTop (6);
+        chordStyleBox.setBounds (c.removeFromTop (26));
+        c.removeFromTop (6);
         auto lab = c.removeFromBottom (16);
         advLabel.setBounds (lab);
         advSlider.setBounds (c.withSizeKeepingCentre (juce::jmin (c.getWidth(), c.getHeight()), c.getHeight()));
@@ -884,14 +926,14 @@ void MelodyHelperEditor::resized()
     rollCard = r;
     auto rc = r.reduced (pad);
     auto rh = rc.removeFromTop (30);
-    rollTitle.setBounds (rh.removeFromLeft (170));
-    sendBtn.setBounds (rh.removeFromRight (124));
+    rollTitle.setBounds (rh.removeFromLeft (150));
+    sendBtn.setBounds (rh.removeFromRight (116));
     rh.removeFromRight (6);
     exportBtn.setBounds (rh.removeFromRight (104));
     rh.removeFromRight (6);
-    saveBtn.setBounds (rh.removeFromRight (124));
+    saveBtn.setBounds (rh.removeFromRight (116));
     rh.removeFromRight (12);
-    stopBtn.setBounds (rh.removeFromRight (34));
+    stopBtn.setBounds (rh.removeFromRight (92));
     rh.removeFromRight (6);
     origBtn.setBounds (rh.removeFromRight (104));
     rc.removeFromTop (6);
@@ -1071,11 +1113,16 @@ double MelodyHelperEditor::barLength() const
 }
 
 // ---- аккорды ----
+NoteList MelodyHelperEditor::chordNotes (const ChordList& c, float vel) const
+{
+    return Chords::render (c, analysis.keyRoot, analysis.minor, vel, proc.chordStyle.load());
+}
+
 NoteList MelodyHelperEditor::withChords (const NoteList& n) const
 {
     if (! proc.chordsInPreview.load() || chords.empty()) return n;
     NoteList out = n;
-    auto cn = Chords::toNotes (chords, analysis.keyRoot, analysis.minor, 0.45f);
+    auto cn = chordNotes (chords, 0.45f);
     out.insert (out.end(), cn.begin(), cn.end());
     return out;
 }
@@ -1178,7 +1225,7 @@ void MelodyHelperEditor::updateMoodUi()
     if (moodView >= Moods::count) moodView = -1;
     for (int m = 0; m < Moods::count; ++m) moodBtns[(size_t) m].setToggleState (m == moodView, juce::dontSendNotification);
     variantsTitle.setText (moodView < 0 ? RU ("Варианты") : Moods::name (moodView), juce::dontSendNotification);
-    variantsTitle.setColour (juce::Label::textColourId, moodView < 0 ? textCol : juce::Colour (Moods::colour (moodView)));
+    variantsTitle.setColour (juce::Label::textColourId, moodView < 0 ? Theme::ink : juce::Colour (Moods::colour (moodView)).darker (0.35f));
     rebuildRows();
     repaint();
 }
@@ -1234,7 +1281,7 @@ void MelodyHelperEditor::chordsChanged()
     chordKeyRoot = analysis.keyRoot; chordKeyMinor = analysis.minor; chordLen = analysis.lengthBeats;
     proc.setChords (chords);
     chordLane.setChords (chords, analysis.lengthBeats, analysis.beatsPerBar, analysis.keyRoot, analysis.minor);
-    roll.setChordNotes (Chords::toNotes (chords, analysis.keyRoot, analysis.minor));
+    roll.setChordNotes (chordNotes (chords, 0.55f));
     restartPreview (true);
 }
 
@@ -1301,7 +1348,7 @@ void MelodyHelperEditor::analyse()
     if (k > 0) keyText << RU (" (было ") << Analyzer::keyName (detected) << ")";
     infoLabel.setText (keyText + analysis.summary, juce::dontSendNotification);
     barsLabel.setText (juce::String (bars) + RU ("\nтакт."), juce::dontSendNotification);
-    roll.setNotes (melody, analysis.lengthBeats);
+    { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
 
     // аккорды: сохраняем ступени, если длина та же; иначе генерируем заново
     chords = proc.getChords();
@@ -1337,7 +1384,7 @@ void MelodyHelperEditor::changeKey()
 
     chordsChanged();                      // аккорды хранятся ступенями — сами встанут в новую тональность
     if (selected >= 0 && selected < (int) variants.size()) showVariant (selected);
-    else roll.setNotes (melody, analysis.lengthBeats);
+    else { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
     infoLabel.setText ((scratchMode ? RU ("Без записанной мелодии · тональность: ") : RU ("Тональность: "))
                            + Analyzer::keyName (analysis) + RU (" · тактов: ") + juce::String (analysis.bars),
                        juce::dontSendNotification);
@@ -1462,10 +1509,35 @@ void MelodyHelperEditor::updateBpmText()
     bpmLabel.setText (Generator::recommendBpm (analysis, proc.genre.load(), proc.getHostBpm()), juce::dontSendNotification);
 }
 
+// Play / Стоп: то, что на экране (выбранный вариант или оригинал), без переключений
+void MelodyHelperEditor::togglePlay()
+{
+    if (proc.isPreviewing() || proc.isPausedWithHost())
+    {
+        playing = -2;
+        proc.stopPreview();
+        statusLabel.setText (RU ("Остановлено"), juce::dontSendNotification);
+        return;
+    }
+    int what = shown;
+    if (what >= (int) variants.size()) what = -1;
+    if (what < 0 && selected >= 0 && selected < (int) variants.size() && melody.empty()) what = selected;
+    if (what < 0 && (melody.empty() || ! analysis.valid))
+    {
+        statusLabel.setText (RU ("Нечего играть: выбери вариант слева или запиши мелодию"), juce::dontSendNotification);
+        return;
+    }
+    playing = what;
+    restartPreview (false);
+    list.repaint();
+    statusLabel.setText (RU ("Играет: ") + (what < 0 ? RU ("оригинал") : variants[(size_t) what].title), juce::dontSendNotification);
+}
+
 void MelodyHelperEditor::showVariant (int index)
 {
     if (index < 0 || index >= (int) variants.size()) return;
     selected = index;
+    shown = index;
     auto& v = variants[(size_t) index];
     roll.setNotes (v.notes, v.lengthBeats);
     details.setText (v.kind + ": " + v.title + "\n\n" + v.description
@@ -1500,7 +1572,7 @@ void MelodyHelperEditor::paintListBoxItem (int listRow, juce::Graphics& g, int w
     }
     else if (row == playing)
     {
-        g.setColour (Theme::field);
+        g.setColour (Theme::text.withAlpha (0.06f));
         g.fillRoundedRectangle (r, 8.0f);
     }
     // метка типа
@@ -1565,6 +1637,14 @@ void MelodyHelperEditor::timerCallback()
         if (analysis.valid) restoreFromSession();
     }
     updateVoiceUi();
+    {
+        const bool on = proc.isPreviewing() || proc.isPausedWithHost();
+        if (stopBtn.getButtonText() != (on ? RU ("Стоп") : juce::String ("Play")))
+        {
+            Theme::setIcon (stopBtn, on ? "stop" : "play");
+            stopBtn.setButtonText (on ? RU ("Стоп") : juce::String ("Play"));
+        }
+    }
     if (SynthLibrary::get().isScanning())
         statusLabel.setText (RU ("Поиск синтов: ") + juce::String ((int) (SynthLibrary::get().progress() * 100)) + "%  "
                              + SynthLibrary::get().currentFile().fromLastOccurrenceOf ("\\", false, false), juce::dontSendNotification);
@@ -1574,7 +1654,7 @@ void MelodyHelperEditor::timerCallback()
         proc.bars.store (0);
         selected = -1;
         analyse();
-        roll.setNotes (melody, analysis.lengthBeats);
+        { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
         statusLabel.setText (proc.voiceMessage, juce::dontSendNotification);
     }
     if (++slowTick % 3 != 0) return;
@@ -1631,7 +1711,7 @@ void MelodyHelperEditor::sendToFL()
     root->setProperty ("lengthBeats", haveVariant ? variants[(size_t) selected].lengthBeats : analysis.lengthBeats);
     root->setProperty ("notes", arr);
     juce::Array<juce::var> carr;
-    for (auto& n : Chords::toNotes (chords, analysis.keyRoot, analysis.minor, 0.7f))
+    for (auto& n : chordNotes (chords, 0.7f))
     {
         auto* o = new juce::DynamicObject();
         o->setProperty ("p", n.pitch);
@@ -1731,7 +1811,7 @@ void MelodyHelperEditor::exportToProject()
     part (RU ("Мелодия"), proc.melExternal.load(), proc.melSlot, mel, len);
     if (! chords.empty())
         part (RU ("Аккорды"), proc.chordExternal.load(), proc.chordSlot,
-              Chords::toNotes (chords, analysis.keyRoot, analysis.minor, 0.7f), analysis.lengthBeats);
+              chordNotes (chords, 0.7f), analysis.lengthBeats);
 
     juce::String help = RU ("Как перенести в проект FL\n\n");
     for (int i = 0; i < steps.size(); ++i) help << juce::String (i + 1) << ". " << steps[i] << "\n\n";
