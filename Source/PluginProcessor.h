@@ -72,6 +72,9 @@ public:
     ChordList getChords();
     void setChords (const ChordList&);
     void stopPreview();
+    void pausePreview();                 // пауза: позиция сохраняется
+    void resumePreview();
+    bool isPreviewPaused() const { return previewPaused.load(); }
     bool isPreviewing() const { return previewOn.load(); }
 
     double getHostBpm() const { return hostBpm.load(); }
@@ -93,7 +96,9 @@ public:
     std::atomic<bool> drumsOn { false };
     std::atomic<int> drumKit { 0 };
     std::atomic<int> drumMask { 0xF };       // биты: 1 кик, 2 снейр, 4 клэп, 8 хэты
-    std::atomic<int> chordStyle { 0 };       // как играть аккорды: 0 ровно, 1.. узоры (Chords::styleNames)
+    std::atomic<int> chordStyle { 0 };
+    std::atomic<float> chordSpread { 0.0f };   // ШИРИНА: растяжка аккорда по октавам 0..1
+    std::atomic<float> chordColour { 0.0f };   // ИНТЕРВАЛЫ: добавочные интервалы 0..1       // как играть аккорды: 0 ровно, 1.. узоры (Chords::styleNames)
     std::atomic<int> drumStyle { 0 };        // семейство жанра 0..5 (+ особые)
     std::atomic<float> drumLevel { 0.8f };
     juce::AudioParameterFloat* volume = nullptr; // громкость, дБ
@@ -156,7 +161,8 @@ private:
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<int> hostNum { 4 }, hostDen { 4 };
     std::atomic<bool> previewStopNotes { false };
-    std::atomic<bool> previewChase { false };   // старт с середины фразы: сразу взять уже идущие ноты
+    std::atomic<bool> previewChase { false };
+    std::atomic<bool> previewPaused { false };   // старт с середины фразы: сразу взять уже идущие ноты
     juce::MidiMessageCollector uiMidi;
     juce::SpinLock chordLock;
     ChordList chords;

@@ -61,6 +61,8 @@ private:
     ChordLane chordLane;
     juce::TextButton chordGenBtn, arpBtn, melGenBtn, chordIdeasBtn;
     juce::ComboBox chordStyleBox;          // аккорды: ровно / узором
+    juce::Slider spreadKnob, colourKnob;   // ШИРИНА, ИНТЕРВАЛЫ (РАНДОМ — advSlider)
+    juce::Label spreadLabel, colourLabel;
     NoteList chordNotes (const ChordList& c, float vel) const;
     int shown = -1;                        // что сейчас на экране: -1 оригинал, иначе индекс варианта
     void togglePlay();

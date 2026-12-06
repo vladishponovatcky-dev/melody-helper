@@ -151,8 +151,8 @@ namespace Theme
         g.setColour (ink);
         g.setFont (fontCaps (12.0f));
         g.drawText (title.toUpperCase(), head, juce::Justification::centredLeft, false);
-        // три оранжевых стрелки справа — как маркировка на корпусе
-        for (int i = 0; i < 3; ++i)
+        // три оранжевых стрелки справа — как маркировка на корпусе (если есть место)
+        for (int i = 0; i < (r.getWidth() > 130.0f ? 3 : 0); ++i)
         {
             const float x = head.getRight() - 6.0f - (float) i * 9.0f, y = head.getCentreY();
             juce::Path t; t.addTriangle (x - 3.5f, y + 3.0f, x + 3.5f, y + 3.0f, x, y - 3.0f);
@@ -352,15 +352,25 @@ namespace Theme
             g.setFont (f);
             const auto txt = b.getButtonText();
             const float tw = txt.isEmpty() ? 0.0f : juce::GlyphArrangement::getStringWidth (f, txt);
-            const float iconW = icon.isEmpty() ? 0.0f : (txt.isEmpty() ? (icon == "win" ? 11.0f : 10.0f) : 16.0f);
+            const float iconW = icon.isEmpty() ? 0.0f : (txt.isEmpty() ? (icon == "win" ? 11.0f : icon == "shuffle" ? 14.0f : 10.0f) : 16.0f);
             float x = r.getCentreX() - (tw + iconW) * 0.5f;
             const float cy = r.getCentreY();
             if (icon.isNotEmpty())
             {
-                g.setColour (style == "primary" ? c : (icon == "play" || icon == "stop" || icon == "plus" ? mc : c));
+                g.setColour (style == "primary" ? c : (icon == "play" || icon == "stop" || icon == "pause" || icon == "plus" || icon == "shuffle" ? mc : c));
                 juce::Path p;
                 if (icon == "play")       p.addTriangle (x, cy - 5.0f, x, cy + 5.0f, x + 8.5f, cy);
                 else if (icon == "stop")  p.addRoundedRectangle (x, cy - 4.5f, 9.0f, 9.0f, 1.5f);
+                else if (icon == "pause") { p.addRoundedRectangle (x, cy - 5.0f, 3.2f, 10.0f, 1.0f); p.addRoundedRectangle (x + 5.5f, cy - 5.0f, 3.2f, 10.0f, 1.0f); }
+                else if (icon == "shuffle")
+                {
+                    juce::Path a;
+                    a.startNewSubPath (x - 2.0f, cy + 4.0f); a.cubicTo (x + 4.0f, cy + 4.0f, x + 5.0f, cy - 4.0f, x + 11.0f, cy - 4.0f);
+                    a.startNewSubPath (x - 2.0f, cy - 4.0f); a.cubicTo (x + 4.0f, cy - 4.0f, x + 5.0f, cy + 4.0f, x + 11.0f, cy + 4.0f);
+                    g.strokePath (a, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    p.addTriangle (x + 10.0f, cy - 7.0f, x + 14.0f, cy - 4.0f, x + 10.0f, cy - 1.0f);
+                    p.addTriangle (x + 10.0f, cy + 1.0f, x + 14.0f, cy + 4.0f, x + 10.0f, cy + 7.0f);
+                }
                 else if (icon == "plus")  { p.addRectangle (x, cy - 1.0f, 10.0f, 2.0f); p.addRectangle (x + 4.0f, cy - 5.0f, 2.0f, 10.0f); }
                 else if (icon == "minus") p.addRectangle (x, cy - 1.0f, 10.0f, 2.0f);
                 else if (icon == "left")  p.addTriangle (x + 7.0f, cy - 5.0f, x + 7.0f, cy + 5.0f, x + 1.0f, cy);

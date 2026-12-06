@@ -13,5 +13,8 @@ namespace Chords
     NoteList toNotes (const ChordList& chords, int keyRoot, bool minor, float velocity = 0.55f);
     // как играть аккорды: 0 — ровно (держатся весь участок), остальные — узором из тех же нот
     juce::StringArray styleNames();
-    NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style);
+    // spread 0..1 — насколько аккорд растянут по октавам; colour 0..1 — сколько добавочных интервалов (7, 9, 11, 13)
+    std::vector<int> voicing (const Chord& c, int keyRoot, bool minor, float spread, float colour);
+    NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style,
+                     float spread = 0.0f, float colour = 0.0f);
 }

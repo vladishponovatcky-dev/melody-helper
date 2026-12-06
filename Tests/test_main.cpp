@@ -415,7 +415,7 @@ int main()
                 juce::ListBox* lb = nullptr;
                 for (auto* c : ed->getChildren())
                 {
-                    if (auto* b = dynamic_cast<juce::TextButton*> (c)) if (b->getButtonText() == juce::String::fromUTF8 ("Аккорды")) ideas = b;
+                    if (auto* b = dynamic_cast<juce::TextButton*> (c)) if (b->getButtonText() == juce::String::fromUTF8 ("Идеи")) ideas = b;
                     if (auto* t = dynamic_cast<juce::ToggleButton*> (c)) if (t->getButtonText().length() == 1) letters.push_back (t);
                     if (auto* l = dynamic_cast<juce::ListBox*> (c)) lb = l;
                 }
@@ -464,9 +464,25 @@ int main()
                 playB->onClick();
                 const bool started = z.isPreviewing() && z.session.selected == selBefore && z.session.playing == selBefore;
                 playB->onClick();
-                const bool stopped = ! z.isPreviewing() && z.session.selected == selBefore;
-                std::cout << "Play/Стоп: старт " << started << ", стоп " << stopped << "\n";
-                if (! started || ! stopped) return 1;
+                const bool stopped = ! z.isPreviewing() && z.isPreviewPaused() && z.session.selected == selBefore;
+                playB->onClick();
+                const bool resumed = z.isPreviewing() && ! z.isPreviewPaused();
+                std::cout << "Play/Пауза: старт " << started << ", пауза " << stopped << ", продолжить " << resumed << "\n";
+                if (! started || ! stopped || ! resumed) return 1;
+                // ширина и интервалы: аккорд растягивается и обрастает интервалами, все ноты — ступени лада
+                {
+                    const auto& a2 = z.session.analysis;
+                    Chord c0 { 0, 0, 0.0, 4.0 };
+                    auto v0 = Chords::voicing (c0, a2.keyRoot, a2.minor, 0.0f, 0.0f);
+                    auto v1 = Chords::voicing (c0, a2.keyRoot, a2.minor, 1.0f, 0.0f);
+                    auto v2 = Chords::voicing (c0, a2.keyRoot, a2.minor, 0.0f, 1.0f);
+                    auto span = [] (const std::vector<int>& v) { return v.back() - v.front(); };
+                    bool inKey = true;
+                    for (auto* vv : { &v0, &v1, &v2 })
+                        for (int p : *vv) { const int pc = ((p - a2.keyRoot) % 12 + 12) % 12; inKey = inKey && std::find (a2.scale.begin(), a2.scale.end(), pc) != a2.scale.end(); }
+                    std::cout << "Ширина: " << span (v0) << " → " << span (v1) << " полутонов; интервалы: " << v0.size() << " → " << v2.size() << " нот; в ладу " << inKey << "\n";
+                    if (span (v1) <= span (v0) + 12 || v2.size() < v0.size() + 3 || ! inKey) return 1;
+                }
                 // аккорды узором: те же ноты аккорда, другой ритм
                 const auto& a = z.session.analysis;
                 auto flat = Chords::render (z.session.chords, a.keyRoot, a.minor, 0.6f, 0);

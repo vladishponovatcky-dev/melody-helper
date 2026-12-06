@@ -547,6 +547,7 @@ void MelodyHelperProcessor::startPreview (const NoteList& notes, double lengthBe
     if (keepPosition && previewOn.load()) previewStopNotes.store (true);
     else previewReset.store (true);
     previewChase.store (true);
+    previewPaused.store (false);
     previewOn.store (true);
 }
 
@@ -573,8 +574,26 @@ void MelodyHelperProcessor::setChords (const ChordList& c)
     chords = c;
 }
 
+void MelodyHelperProcessor::pausePreview()
+{
+    if (! previewOn.load()) return;
+    previewOn.store (false);
+    armed.store (false);
+    previewStopNotes.store (true);
+    previewPaused.store (true);
+}
+
+void MelodyHelperProcessor::resumePreview()
+{
+    previewPaused.store (false);
+    armed.store (false);
+    previewChase.store (true);
+    previewOn.store (true);
+}
+
 void MelodyHelperProcessor::stopPreview()
 {
+    previewPaused.store (false);
     previewOn.store (false);
     armed.store (false);
     previewReset.store (true);
@@ -593,6 +612,8 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("octaves", octaves.load());
     xml.setAttribute ("chordsInPreview", chordsInPreview.load());
     xml.setAttribute ("chordStyle", chordStyle.load());
+    xml.setAttribute ("chordSpread", (double) chordSpread.load());
+    xml.setAttribute ("chordColour", (double) chordColour.load());
     xml.setAttribute ("adventurous", (double) adventurous.load());
     xml.setAttribute ("soundsVersion", 5);
     xml.setAttribute ("melodyOn", melodyOn.load());
@@ -643,6 +664,8 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         keyChoice.store (xml->getIntAttribute ("key", 0));
         octaves.store (xml->getIntAttribute ("octaves", 0));
         chordsInPreview.store (xml->getBoolAttribute ("chordsInPreview", true));
+        chordSpread.store ((float) juce::jlimit (0.0, 1.0, xml->getDoubleAttribute ("chordSpread", 0.0)));
+        chordColour.store ((float) juce::jlimit (0.0, 1.0, xml->getDoubleAttribute ("chordColour", 0.0)));
         chordStyle.store (juce::jlimit (0, Chords::styleNames().size() - 1, xml->getIntAttribute ("chordStyle", 0)));
         adventurous.store ((float) xml->getDoubleAttribute ("adventurous", 0.3));
         // звуки поменялись в 0.5 — старые номера не переносим

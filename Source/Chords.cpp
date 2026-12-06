@@ -146,9 +146,7 @@ ChordList generate (const NoteList& melody, const Analysis& a, double adventurou
         int pick = 0;
         for (int d = 0; d < 7; ++d) { x -= pr[d]; if (x <= 0) { pick = d; break; } }
 
-        Chord c { pick, 0, t0, bar };
-        if (r.nextDouble() < adventurous * 0.6)
-            c.type = 1 + r.nextInt (4);
+        Chord c { pick, 0, t0, bar };   // добавочные интервалы — ручкой «Интервалы» при игре
         out.push_back (c);
         prev = pick;
     }
@@ -174,10 +172,51 @@ juce::StringArray styleNames()
              juce::String::fromUTF8 ("Бас + аккорд") };
 }
 
-NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style)
+std::vector<int> voicing (const Chord& c, int keyRoot, bool minor, float spread, float colour)
 {
-    if (style <= 0) return toNotes (chords, keyRoot, minor, velocity);
+    // ступени аккорда + добавочные интервалы по «Интервалам»
+    auto degs = degreesFor (c);
+    auto has = [&] (int d) { return std::find (degs.begin(), degs.end(), d) != degs.end(); };
+    const int d = c.degree;
+    const bool dim = d == (minor ? 1 : 6);
+    if (! dim)
+    {
+        if (colour > 0.2f && ! has (d + 6)) degs.push_back (d + 6);    // септима
+        if (colour > 0.45f && ! has (d + 8)) degs.push_back (d + 8);   // нона
+        if (colour > 0.7f && ! has (d + 10)) degs.push_back (d + 10);  // ундецима
+        if (colour > 0.88f && ! has (d + 12)) degs.push_back (d + 12); // терцдецима
+    }
+    std::vector<int> p;
+    for (int D : degs) p.push_back (degPitch (D, keyRoot, minor));
+    int shift = 0;
+    while (p[0] + shift < 48) shift += 12;
+    while (p[0] + shift >= 60) shift -= 12;
+    for (auto& x : p) x += shift;
+    std::sort (p.begin(), p.end());
+    // растяжка по октавам: открытое расположение, бас ниже, дубль сверху
+    if (spread > 0.2f && p.size() >= 3)
+        for (size_t i = 1; i < p.size(); i += 2) p[i] += 12;         // каждый второй голос на октаву выше
+    const int root = p.front();
+    auto above = [&] (int pc) { int x = pc; const int top = *std::max_element (p.begin(), p.end()); while (x <= top) x += 12; return x; };
+    if (spread > 0.45f) p.push_back (root - 12);                                   // бас октавой ниже
+    if (spread > 0.7f)  p.push_back (above (root % 12));                            // корень сверху
+    if (spread > 0.9f)  p.push_back (above (degPitch (d + 4, keyRoot, minor) % 12)); // квинта ещё выше
+    std::sort (p.begin(), p.end());
+    p.erase (std::unique (p.begin(), p.end()), p.end());
+    for (auto& x : p) x = juce::jlimit (24, 108, x);
+    return p;
+}
+
+NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style, float spread, float colour)
+{
     NoteList out;
+    if (style <= 0)
+    {
+        for (auto& c : chords)
+            for (int p : voicing (c, keyRoot, minor, spread, colour))
+                out.push_back ({ p, c.start, std::max (0.1, c.length - 0.02), velocity, 2 });
+        return out;
+    }
     auto add = [&] (int p, double t, double len, double end, float v)
     {
         len = std::min (len, end - t - 0.01);
@@ -185,8 +224,7 @@ NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocit
     };
     for (auto& c : chords)
     {
-        auto tones = pitches (c, keyRoot, minor);
-        std::sort (tones.begin(), tones.end());
+        auto tones = voicing (c, keyRoot, minor, spread, colour);
         if (tones.empty()) continue;
         const double s0 = c.start, end = c.start + c.length;
         const float acc = velocity * 1.1f, soft = velocity * 0.85f;
