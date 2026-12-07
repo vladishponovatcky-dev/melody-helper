@@ -6,6 +6,13 @@
 #include "LineGen.h"
 #include "MelodyShape.h"
 
+// Одна общая папка на рабочем столе: всё, что плагин сохраняет (MIDI, пресеты, «В проект»)
+static juce::File userFolder (const juce::String& sub = {})
+{
+    auto d = juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile ("Melody Helper");
+    return sub.isEmpty() ? d : d.getChildFile (sub);
+}
+
 namespace
 {
 const juce::Colour& panel = Theme::panel;
@@ -136,7 +143,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.16.1", juce::dontSendNotification);
+    versionLabel.setText ("0.16.2", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -356,7 +363,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
             statusLabel.setText (RU ("Нечего сохранять: сначала «Анализ» или «+ Мелодия»"), juce::dontSendNotification);
             return;
         }
-        auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Melody Helper");
+        auto dir = userFolder ("MIDI");
         if (! dir.createDirectory())
         {
             statusLabel.setText (RU ("Не удалось создать папку ") + dir.getFullPathName(), juce::dontSendNotification);
@@ -645,9 +652,13 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
 
     roll.makeMidiFile = [this]
     {
-        if (selected >= 0 && selected < (int) variants.size())
-            return writeMidi (melOut (variants[(size_t) selected].notes), variants[(size_t) selected].lengthBeats, variants[(size_t) selected].title);
-        return writeMidi (melOut (melody), analysis.lengthBeats, "original");
+        auto f = selected >= 0 && selected < (int) variants.size()
+                   ? writeMidi (melOut (variants[(size_t) selected].notes), variants[(size_t) selected].lengthBeats, variants[(size_t) selected].title)
+                   : writeMidi (melOut (melody), analysis.lengthBeats, "original");
+        // копия перетащенного MIDI — в общую папку на рабочем столе
+        auto dir = userFolder ("MIDI");
+        if (f.existsAsFile() && dir.createDirectory()) f.copyFileTo (dir.getChildFile (f.getFileName()));
+        return f;
     };
     addAndMakeVisible (roll);
     addAndMakeVisible (chordLane);   // поверх piano roll
@@ -1996,8 +2007,7 @@ void MelodyHelperEditor::exportToProject()
         statusLabel.setText (RU ("Нечего переносить: сначала «Анализ», «+ Мелодия» или голос"), juce::dontSendNotification);
         return;
     }
-    auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
-                   .getChildFile ("Melody Helper").getChildFile (RU ("В проект"))
+    auto dir = userFolder (RU ("В проект"))
                    .getChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S"));
     if (! dir.createDirectory())
     {
@@ -2021,6 +2031,10 @@ void MelodyHelperEditor::exportToProject()
             {
                 const auto presetName = title + " - " + synth + ".vstpreset";
                 dir.getChildFile (presetName).replaceWithData (mb.getData(), mb.getSize());
+                // все пресеты ещё и в одном месте: Рабочий стол\Melody Helper\Пресеты
+                auto all = userFolder (RU ("Пресеты"));
+                if (all.createDirectory())
+                    all.getNonexistentChildFile (title + " - " + synth, ".vstpreset").replaceWithData (mb.getData(), mb.getSize());
                 // копия в стандартную папку пресетов VST3 — её видят многие синты и хосты
                 auto std3 = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("VST3 Presets");
                 auto vendor = juce::File::createLegalFileName (slot.getVendor());
@@ -2044,7 +2058,7 @@ void MelodyHelperEditor::exportToProject()
 
     juce::String help = RU ("Как перенести в проект FL\n\n");
     for (int i = 0; i < steps.size(); ++i) help << juce::String (i + 1) << ". " << steps[i] << "\n\n";
-    help << RU ("Если FL не принял .vstpreset: копия лежит в Документы\\VST3 Presets — открой её из браузера пресетов самого синта.");
+    help << RU ("Все пресеты собраны в Рабочий стол\\Melody Helper\\Пресеты. Если FL не принял .vstpreset: копия лежит и в Документы\\VST3 Presets — открой её из браузера пресетов самого синта.");
     dir.getChildFile (RU ("Как перенести.txt")).replaceWithText (help);
 
     statusLabel.setText (RU ("В проект: пресетов ") + juce::String (presets) + ", MIDI " + juce::String (mids)
