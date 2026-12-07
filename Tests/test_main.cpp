@@ -280,6 +280,32 @@ int main()
     for (int blk = 0; blk < 100; ++blk) { juce::MidiBuffer midi; p.processBlock (buf, midi); if (blk > 60) tail = std::max (tail, buf.getMagnitude (0, 512)); }
     std::cout << "Пик прослушивания " << peak << ", хвост после стопа " << tail << "\n";
 
+    // 0.16.1: выключенные аккорды молчат сразу; «Стоп» глушит весь плагин, Play возвращает звук
+    {
+        MelodyHelperProcessor q;
+        q.setRateAndBufferSizeDetails (48000, 512);
+        q.prepareToPlay (48000, 512);
+        q.melodyOn.store (false);
+        NoteList held { { 48, 0, 16, 0.8f, 2 }, { 52, 0, 16, 0.8f, 2 }, { 55, 0, 16, 0.8f, 2 } };   // долгий аккорд
+        q.startPreview (held, 16);
+        auto run = [&] (int blocks, int from) { float pk = 0; for (int b = 0; b < blocks; ++b) { juce::MidiBuffer m; q.processBlock (buf, m); if (b >= from) pk = std::max (pk, buf.getMagnitude (0, 512)); } return pk; };
+        const float on = run (20, 5);
+        q.chordsInPreview.store (false);
+        const float off = run (10, 4);          // ~40 мс спустя
+        q.chordsInPreview.store (true);
+        q.melodyOn.store (true);
+        q.startPreview (held, 16);
+        const float again = run (20, 5);
+        q.stopAllSound();
+        const float stopped = run (10, 4);
+        q.passThrough.store (true);
+        float viaTrack = 0;
+        for (int b = 0; b < 10; ++b) { juce::MidiBuffer m; if (b == 0) m.addEvent (juce::MidiMessage::noteOn (1, 64, 0.9f), 0); q.processBlock (buf, m); viaTrack = std::max (viaTrack, buf.getMagnitude (0, 512)); }
+        q.startPreview (held, 16);
+        const float back = run (20, 5);
+        std::cout << "Аккорды выкл: " << on << " → " << off << "; Стоп: " << again << " → " << stopped << " (ноты дорожки " << viaTrack << "), Play снова " << back << "\n";
+        if (on < 0.05f || off > 1e-4f || stopped > 1e-4f || viaTrack > 1e-4f || back < 0.05f) return 1;
+    }
     // все звуки дают конечный, ненулевой сигнал
     for (int pr = 0; pr < Sounds::numPresets(); ++pr)
     {

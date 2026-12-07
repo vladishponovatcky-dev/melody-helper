@@ -56,6 +56,7 @@ private:
     juce::Label barsLabel;
     juce::TextButton plusBtn, minusBtn;
     juce::ToggleButton recordToggle, passToggle;
+    juce::TextButton haltBtn;   // «Стоп»: полная тишина из плагина
     juce::TextButton clearBtn, analyseBtn, shuffleBtn, origBtn, stopBtn, saveBtn, sendBtn, exportBtn;
     juce::ListBox list;
     juce::TextEditor details;

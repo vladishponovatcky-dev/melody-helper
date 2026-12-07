@@ -136,7 +136,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.16", juce::dontSendNotification);
+    versionLabel.setText ("0.16.1", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -337,6 +337,16 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     stopBtn.setButtonText ("Play");
     stopBtn.setTooltip (RU ("Play / Пауза: играет то, что сейчас на экране, ничего не переключая; пауза продолжает с того же места"));
     stopBtn.onClick = [this] { togglePlay(); };
+    Theme::setIcon (haltBtn, "stop");
+    haltBtn.setButtonText (RU ("Стоп"));
+    haltBtn.setTooltip (RU ("Стоп: весь звук из плагина прекращается — прослушивание, аккорды, мелодия, ударные и хвосты открытых синтов. "
+                            "Звук вернётся после Play, клика по варианту или нового запуска FL"));
+    haltBtn.onClick = [this]
+    {
+        proc.stopAllSound();
+        statusLabel.setText (RU ("Стоп: звук плагина выключен. Play — играть с начала"), juce::dontSendNotification);
+    };
+    addAndMakeVisible (haltBtn);
     saveBtn.setButtonText (RU ("Сохранить .mid"));
     saveBtn.onClick = [this]
     {
@@ -595,7 +605,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         chordLane.mouseWheelMove (e.getEventRelativeTo (&chordLane), w);
     };
 
-    for (auto* b : { &clearBtn, &analyseBtn, &shuffleBtn, &stopBtn, &saveBtn, &sendBtn, &exportBtn, &plusBtn, &minusBtn, &chordGenBtn, &arpBtn, &melGenBtn, &chordIdeasBtn })
+    for (auto* b : { &haltBtn, &clearBtn, &analyseBtn, &shuffleBtn, &stopBtn, &saveBtn, &sendBtn, &exportBtn, &plusBtn, &minusBtn, &chordGenBtn, &arpBtn, &melGenBtn, &chordIdeasBtn })
         addAndMakeVisible (b);
     Theme::setStyle (analyseBtn, "primary");
     Theme::setColour (analyseBtn, Theme::ideasCol);
@@ -612,6 +622,8 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     Theme::setColour (origBtn, Theme::accent);
     Theme::setColour (stopBtn, Theme::accent);
     Theme::setStyle (stopBtn, "foot");
+    Theme::setColour (haltBtn, Theme::accent);
+    Theme::setStyle (haltBtn, "foot");
     Theme::setStyle (sendBtn, "dark");
     themeBtn.setVisible (false);
     bpmLabel.setJustificationType (juce::Justification::topLeft);
@@ -1094,6 +1106,8 @@ void MelodyHelperEditor::resized()
     saveBtn.setBounds (rh.removeFromRight (116));
     rh.removeFromRight (12);
     stopBtn.setBounds (rh.removeFromRight (92));
+    rh.removeFromRight (6);
+    haltBtn.setBounds (rh.removeFromRight (88));
 
     rc.removeFromTop (6);
     infoLabel.setBounds (rc.removeFromTop (20));

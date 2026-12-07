@@ -241,8 +241,17 @@ void MelodyHelperProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     rp.roomSize = 0.55f; rp.damping = 0.5f; rp.wetLevel = 0.16f; rp.dryLevel = 0.9f; rp.width = 1.0f;
     reverb.setParameters (rp);
     reverb.reset();
+    chordReverb.setSampleRate (sampleRate);
+    chordReverb.setParameters (rp);
+    chordReverb.reset();
     SampleLibrary::get(); // загрузить сэмплы заранее
     extBuffer.setSize (2, juce::jmax (samplesPerBlock, 4096));
+    chordInstBuffer.setSize (2, juce::jmax (samplesPerBlock, 4096));
+    chordExtBuffer.setSize (2, juce::jmax (samplesPerBlock, 4096));
+    for (auto* sv : { &melPartGain, &chordPartGain, &silenceGain }) sv->reset (sampleRate, 0.03);
+    melPartGain.setCurrentAndTargetValue (melodyOn.load() ? 1.0f : 0.0f);
+    chordPartGain.setCurrentAndTargetValue (chordsInPreview.load() ? 1.0f : 0.0f);
+    silenceGain.setCurrentAndTargetValue (silenced.load() ? 0.0f : 1.0f);
     melSlot.prepare (sampleRate, juce::jmax (samplesPerBlock, 512));
     chordSlot.prepare (sampleRate, juce::jmax (samplesPerBlock, 512));
     gainSmooth.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
@@ -291,6 +300,7 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         previewChase.store (true);
         previewOn.store (true);
     }
+    if (! wasPlaying && playing) silenced.store (false);   // после «Стоп» звук вернётся, когда снова запустят FL
     wasPlaying = playing;
     voiceAudio (numSamples, playing, ppq, bpm);
 
@@ -369,18 +379,51 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         (isChord ? chordMidi : melMidi).addEvent (m, meta.samplePosition);
     }
 
+    // «Стоп»: снять все ноты (и на своих синтах, и на чужих — многие не слушают «all notes off»)
+    const bool panic = hardStopReq.exchange (false);
+    if (panic)
+    {
+        for (auto* mb : { &melMidi, &chordMidi })
+            for (int ch = 1; ch <= 2; ++ch)
+            {
+                for (int n = 0; n < 128; ++n) mb->addEvent (juce::MidiMessage::noteOff (ch, n), 0);
+                mb->addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), 0);
+                mb->addEvent (juce::MidiMessage::allSoundOff (ch), 0);
+                mb->addEvent (juce::MidiMessage::allNotesOff (ch), 0);
+            }
+        drums.stopAll();
+    }
+
     buffer.clear();
-    instBuffer.setSize (2, numSamples, false, false, true); // без перевыделения, если хватает
-    instBuffer.clear();
+    for (auto* b : { &instBuffer, &chordInstBuffer, &extBuffer, &chordExtBuffer })
+    {
+        b->setSize (2, numSamples, false, false, true); // без перевыделения, если хватает
+        b->clear();
+    }
     const bool melExt = melExternal.load() && melSlot.isActive(), chExt = chordExternal.load() && chordSlot.isActive();
     melodySynth.renderNextBlock (instBuffer, melExt ? juce::MidiBuffer() : melMidi, 0, numSamples);
-    chordSynth.renderNextBlock (instBuffer, chExt ? juce::MidiBuffer() : chordMidi, 0, numSamples);
+    chordSynth.renderNextBlock (chordInstBuffer, chExt ? juce::MidiBuffer() : chordMidi, 0, numSamples);
+    if (panic) { melodySynth.allNotesOff (0, false); chordSynth.allNotesOff (0, false); }
     // свои синты: свой звук и свои эффекты, без нашего ревербератора
-    extBuffer.setSize (2, numSamples, false, false, true);
-    extBuffer.clear();
     if (melExt) melSlot.process (extBuffer, melMidi, numSamples, getPlayHead());
-    if (chExt) chordSlot.process (extBuffer, chordMidi, numSamples, getPlayHead());
+    if (chExt) chordSlot.process (chordExtBuffer, chordMidi, numSamples, getPlayHead());
+    if (panic) { melSlot.reset(); chordSlot.reset(); }
+
+    if (panic) { reverb.reset(); chordReverb.reset(); }
     reverb.processStereo (instBuffer.getWritePointer (0), instBuffer.getWritePointer (1), numSamples);
+    chordReverb.processStereo (chordInstBuffer.getWritePointer (0), chordInstBuffer.getWritePointer (1), numSamples);
+    // выключенная часть замолкает сразу (с короткой подтяжкой), даже если чужой синт держит звук или хвост эффектов
+    melPartGain.setTargetValue (melOn ? 1.0f : 0.0f);
+    chordPartGain.setTargetValue (chOn ? 1.0f : 0.0f);
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const float gm = melPartGain.getNextValue(), gc = chordPartGain.getNextValue();
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            instBuffer.setSample (ch, i, instBuffer.getSample (ch, i) * gm + chordInstBuffer.getSample (ch, i) * gc);
+            extBuffer.setSample (ch, i, extBuffer.getSample (ch, i) * gm + chordExtBuffer.getSample (ch, i) * gc);
+        }
+    }
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         buffer.addFrom (ch, 0, instBuffer, juce::jmin (ch, 1), 0, numSamples, buffer.getNumChannels() == 1 ? 0.5f : 1.0f);
     if (buffer.getNumChannels() == 1) buffer.addFrom (0, 0, instBuffer, 1, 0, numSamples, 0.5f);
@@ -406,9 +449,10 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
 
     gainSmooth.setTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
+    silenceGain.setTargetValue (silenced.load() ? 0.0f : 1.0f);
     for (int i = 0; i < numSamples; ++i)
     {
-        const float gn = gainSmooth.getNextValue();
+        const float gn = gainSmooth.getNextValue() * silenceGain.getNextValue();
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
             buffer.setSample (ch, i, std::tanh (buffer.getSample (ch, i) * gn)); // мягкий лимитер
     }
@@ -548,12 +592,14 @@ void MelodyHelperProcessor::startPreview (const NoteList& notes, double lengthBe
     else previewReset.store (true);
     previewChase.store (true);
     previewPaused.store (false);
+    silenced.store (false);
     previewOn.store (true);
 }
 
 void MelodyHelperProcessor::auditionNotes (const std::vector<int>& pitches, bool on)
 {
     const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (on) silenced.store (false);
     for (int p : pitches)
     {
         auto m = on ? juce::MidiMessage::noteOn (2, p, 0.6f) : juce::MidiMessage::noteOff (2, p);
@@ -585,6 +631,7 @@ void MelodyHelperProcessor::pausePreview()
 
 void MelodyHelperProcessor::resumePreview()
 {
+    silenced.store (false);
     previewPaused.store (false);
     armed.store (false);
     previewChase.store (true);
@@ -597,6 +644,13 @@ void MelodyHelperProcessor::stopPreview()
     previewOn.store (false);
     armed.store (false);
     previewReset.store (true);
+}
+
+void MelodyHelperProcessor::stopAllSound()
+{
+    stopPreview();
+    silenced.store (true);
+    hardStopReq.store (true);
 }
 
 // ================= Сохранение в проекте FL =================

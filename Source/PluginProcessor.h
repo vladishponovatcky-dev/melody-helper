@@ -72,6 +72,9 @@ public:
     ChordList getChords();
     void setChords (const ChordList&);
     void stopPreview();
+    // «Стоп»: тишина из плагина целиком — ноты, хвосты свои и чужих синтов, ударные; снова звучит после Play/прослушивания
+    void stopAllSound();
+    std::atomic<bool> silenced { false };
     void pausePreview();                 // пауза: позиция сохраняется
     void resumePreview();
     bool isPreviewPaused() const { return previewPaused.load(); }
@@ -136,9 +139,11 @@ private:
     juce::Synthesiser melodySynth, chordSynth;
     DrumMachine drums;
     juce::SmoothedValue<float> gainSmooth;
-    juce::Reverb reverb;
-    juce::AudioBuffer<float> instBuffer, extBuffer;
+    juce::Reverb reverb, chordReverb;   // у аккордов свой — чтобы выключенные не звучали хвостом
+    juce::AudioBuffer<float> instBuffer, extBuffer, chordInstBuffer, chordExtBuffer;
     bool lastMelodyOn = true, lastChordsOn = true;
+    juce::SmoothedValue<float> melPartGain, chordPartGain, silenceGain;   // плавно глушим выключенные части и «Стоп»
+    std::atomic<bool> hardStopReq { false };
     bool wasPlaying = false;
     std::atomic<bool> armed { false };       // прослушивание на паузе вместе с FL
     std::atomic<double> barLenForDrums { 4.0 };

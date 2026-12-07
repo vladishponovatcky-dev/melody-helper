@@ -137,6 +137,13 @@ void SynthSlot::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& 
         out.addFrom (ch, 0, view, juce::jmin (ch, outs - 1), 0, numSamples);
 }
 
+void SynthSlot::reset()
+{
+    if (! active.load()) return;
+    const juce::ScopedTryLock sl (lock);
+    if (sl.isLocked() && inst != nullptr) inst->reset();
+}
+
 void SynthSlot::install (std::unique_ptr<juce::AudioPluginInstance> p, const juce::MemoryBlock* state, const juce::PluginDescription* d)
 {
     if (d != nullptr) desc = *d;

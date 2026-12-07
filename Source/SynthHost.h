@@ -44,6 +44,7 @@ public:
     bool isActive() const { return active.load(); }
     // аудиопоток: midi → синт, звук прибавляется к out
     void process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, int numSamples, juce::AudioPlayHead* head);
+    void reset();   // сбросить звук синта (хвосты эффектов, висящие ноты) — из аудиопотока
 
     // поток сообщений
     void load (const juce::PluginDescription& d, std::function<void (const juce::String& error)> done);
