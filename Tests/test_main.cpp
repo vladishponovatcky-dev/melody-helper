@@ -466,16 +466,23 @@ int main()
                 }
                 std::cout << "Настроения: весёлое " << meanP[0] << " / тёмное " << meanP[5] << " (высота), энергичное " << nNotes[2] << " / спокойное " << nNotes[3] << " (нот)\n";
                 if (meanP[0] <= meanP[5] || nNotes[2] <= nNotes[3]) return 1;
-                // клик по варианту раздела «Грустное» — встают его аккорды
+                // клик по варианту раздела «Грустное» — встают его аккорды, но выключенные аккорды/мелодия/ударные так и остаются выключенными
                 letters[1]->onClick();
+                z.chordsInPreview.store (false); z.melodyOn.store (false); z.drumsOn.store (false);
+                for (auto* c : ed->getChildren())
+                    if (auto* t = dynamic_cast<juce::ToggleButton*> (c)) if (t->getButtonText() == juce::String::fromUTF8 ("Вкл")) t->setToggleState (false, juce::dontSendNotification);
                 auto src = juce::Desktop::getInstance().getMainMouseSource();
                 juce::MouseEvent me (src, {}, {}, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, lb, lb, juce::Time::getCurrentTime(), {}, juce::Time::getCurrentTime(), 1, false);
                 lb->getListBoxModel()->listBoxItemClicked (1, me);
                 const int si = z.session.selected;
                 const bool moodPick = si >= 0 && vs[(size_t) si].mood == 1 && z.session.chords.size() == vs[(size_t) si].chords.size()
                                       && z.session.chords[0].degree == vs[(size_t) si].chords[0].degree;
-                std::cout << "Выбор в разделе «Грустное»: " << moodPick << "\n";
-                if (! moodPick) return 1;
+                const bool togglesKept = ! z.chordsInPreview.load() && ! z.melodyOn.load() && ! z.drumsOn.load();
+                std::cout << "Выбор в разделе «Грустное»: " << moodPick << ", выключатели не тронуты " << togglesKept << "\n";
+                if (! moodPick || ! togglesKept) return 1;
+                z.chordsInPreview.store (true); z.melodyOn.store (true);
+                for (auto* c : ed->getChildren())
+                    if (auto* t = dynamic_cast<juce::ToggleButton*> (c)) if (t->getButtonText() == juce::String::fromUTF8 ("Вкл")) t->setToggleState (true, juce::dontSendNotification);
                 // состояние раздела переживает сохранение проекта
                 juce::MemoryBlock ms2; z.getStateInformation (ms2);
                 MelodyHelperProcessor z2; z2.setStateInformation (ms2.getData(), (int) ms2.getSize());

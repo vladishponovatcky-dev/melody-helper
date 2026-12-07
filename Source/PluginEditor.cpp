@@ -143,7 +143,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.16.2", juce::dontSendNotification);
+    versionLabel.setText ("0.16.3", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -1855,13 +1855,9 @@ void MelodyHelperEditor::activateVariant (int index)
     auto& v = variants[(size_t) index];
     if (! v.chords.empty())
     {
-        // идея аккордов / настроение: аккорды встают на дорожку и сразу звучат
+        // идея аккордов / настроение: аккорды встают на дорожку;
+        // «Вкл» у аккордов/мелодии/ударных не трогаем — их меняет только пользователь
         chords = v.chords;
-        if (! chordsToggle.getToggleState())
-        {
-            chordsToggle.setToggleState (true, juce::dontSendNotification);
-            proc.chordsInPreview.store (true);
-        }
         chordsChanged();
     }
     showVariant (index);
