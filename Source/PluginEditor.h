@@ -29,6 +29,51 @@ private:
     bool dragging = false;
 };
 
+// Переключатель октавы в шапке модуля: навести курсор и крутить колесо (вверх — октава выше, вниз — ниже).
+// Клик по левой/правой стрелке — то же самое.
+class OctaveWheel : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    int value = 0;
+    int minV = -3, maxV = 3;
+    std::function<void (int)> onChange;
+    void set (int v, bool notify)
+    {
+        v = juce::jlimit (minV, maxV, v);
+        if (v == value) return;
+        value = v; repaint();
+        if (notify && onChange) onChange (value);
+    }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        acc += w.deltaY;
+        if (std::abs (acc) >= 0.08f) { set (value + (acc > 0 ? 1 : -1), true); acc = 0.0f; }
+    }
+    void mouseDown (const juce::MouseEvent& e) override { set (value + (e.position.x < getWidth() * 0.5f ? -1 : 1), true); }
+    void mouseEnter (const juce::MouseEvent&) override { hover = true; acc = 0.0f; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (0.5f);
+        Theme::drawScreen (g, r, r.getHeight() * 0.35f);
+        if (hover) { g.setColour (Theme::accent.withAlpha (0.18f)); g.fillRoundedRectangle (r, r.getHeight() * 0.35f); }
+        const float cy = r.getCentreY(), s = r.getHeight() * 0.28f;
+        juce::Path dn, up;
+        const float lx = r.getX() + 9.0f, rx = r.getRight() - 9.0f;
+        dn.addTriangle (lx - s, cy - s * 0.6f, lx + s, cy - s * 0.6f, lx, cy + s * 0.8f);
+        up.addTriangle (rx - s, cy + s * 0.6f, rx + s, cy + s * 0.6f, rx, cy - s * 0.8f);
+        g.setColour (value > minV ? Theme::accent : Theme::dim.withAlpha (0.4f)); g.fillPath (dn);
+        g.setColour (value < maxV ? Theme::accent : Theme::dim.withAlpha (0.4f)); g.fillPath (up);
+        g.setColour (value == 0 ? Theme::dim : Theme::accent);
+        g.setFont (Theme::fontBold (r.getHeight() * 0.62f));
+        const juce::String t = value == 0 ? juce::String::fromUTF8 ("ОКТ 0") : (value > 0 ? "+" : juce::String::fromUTF8 ("\u2212")) + juce::String (std::abs (value));
+        g.drawText (t, r.reduced (16.0f, 0.0f), juce::Justification::centred, false);
+    }
+private:
+    float acc = 0.0f;
+    bool hover = false;
+};
+
 class MelodyHelperEditor : public juce::AudioProcessorEditor,
                            public juce::DragAndDropContainer,
                            public juce::FileDragAndDropTarget,
@@ -109,7 +154,8 @@ private:
     juce::Label advLabel, strengthLabel, drumLabel;
     juce::Rectangle<int> voiceNoteRect, meterRect;
     int lastVoiceTakes = 0, slowTick = 0;
-    struct Module { juce::Rectangle<int> r; juce::String title; juce::Colour c; };
+    struct Module { juce::Rectangle<int> r; juce::String title; juce::Colour c; bool arrows = true; };
+    OctaveWheel melOctave, chordOctave;   // октава мелодии / аккордов (колесо мыши в шапке модуля)
     std::vector<Module> modules;
     juce::Rectangle<int> genreDisplay, rollCard, listCard, detailsCard;
     void updateVoiceUi();

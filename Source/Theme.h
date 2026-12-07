@@ -211,7 +211,7 @@ namespace Theme
     }
 
     // Модуль: карточка + заголовок с «питанием» и названием цветом модуля
-    inline void drawModule (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& title, juce::Colour c, const juce::Image* tex = nullptr)
+    inline void drawModule (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& title, juce::Colour c, const juce::Image* tex = nullptr, bool arrows = true)
     {
         auto r = ri.toFloat();
         drawCard (g, r, 10.0f, tex);
@@ -229,7 +229,7 @@ namespace Theme
         g.setFont (fontCaps (12.0f));
         g.drawText (title.toUpperCase(), head, juce::Justification::centredLeft, false);
         // три оранжевых стрелки справа — как маркировка на корпусе (если есть место)
-        for (int i = 0; i < (r.getWidth() > 130.0f ? 3 : 0); ++i)
+        for (int i = 0; i < (arrows && r.getWidth() > 130.0f ? 3 : 0); ++i)
         {
             const float x = head.getRight() - 6.0f - (float) i * 9.0f, y = head.getCentreY();
             juce::Path t; t.addTriangle (x - 3.5f, y + 3.0f, x + 3.5f, y + 3.0f, x, y - 3.0f);

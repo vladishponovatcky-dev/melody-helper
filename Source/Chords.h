@@ -15,8 +15,8 @@ namespace Chords
     juce::StringArray styleNames();
     // spread 0..1 — насколько аккорд растянут по октавам; colour 0..1 — сколько добавочных интервалов (7, 9, 11, 13)
     std::vector<int> voicing (const Chord& c, int keyRoot, bool minor, float spread, float colour);
-    // width — сколько нот и октав (вместе: интервалы + растяжка); melodic — аккорд распадается на мелодию;
-    // random — в промежутках где-то убирает, где-то добавляет ноты того же аккорда
+    // width — сколько нот и октав (вместе: интервалы + растяжка); melodic — аккорд распадается на мелодию,
+    // в промежутках где-то убирает, где-то добавляет ноты того же аккорда; random — случайно удлиняет/укорачивает ноты
     NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style,
                      float width = 0.0f, float melodic = 0.0f, float random = 0.0f);
     // «обновить аккорд»: другой аккорд в участке i (под мелодию и соседей), новый рисунок

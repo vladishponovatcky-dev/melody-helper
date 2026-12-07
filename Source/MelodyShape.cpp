@@ -49,8 +49,14 @@ namespace
     }
 }
 
-NoteList apply (const NoteList& melody, int keyRoot, bool minor, float width, float melodic, float random)
+NoteList apply (const NoteList& melody, int keyRoot, bool minor, float width, float melodic, float random, int octave)
 {
+    if (octave != 0)
+    {
+        NoteList up = melody;
+        for (auto& x : up) x.pitch = juce::jlimit (0, 127, x.pitch + octave * 12);
+        return apply (up, keyRoot, minor, width, melodic, random, 0);
+    }
     if (melody.empty() || (width <= 0.02f && melodic <= 0.02f && random <= 0.02f)) return melody;
     juce::Random r (seedOf (melody));
     const int root = ((keyRoot % 12) + 12) % 12;
@@ -94,12 +100,13 @@ NoteList apply (const NoteList& melody, int keyRoot, bool minor, float width, fl
         sortNotes (mel);
     }
 
-    // РАНДОМ: где-то убрать, где-то добавить ноту в промежуток
-    if (random > 0.02f && ! mel.empty())
+    // МЕЛОДИЧНОСТЬ (вторая половина): где-то убрать, где-то добавить ноту в промежуток
+    if (melodic > 0.02f && ! mel.empty())
     {
+        const float amt = melodic * 0.8f;
         NoteList res;
         for (size_t i = 0; i < mel.size(); ++i)
-            if (i == 0 || r.nextFloat() >= random * 0.35f) res.push_back (mel[i]);
+            if (i == 0 || r.nextFloat() >= amt * 0.35f) res.push_back (mel[i]);
         const double grid = melodic > 0.67f ? 0.25 : 0.5;
         const size_t kept = res.size();
         for (double t = grid; t < end - grid * 0.5; t += grid)
@@ -112,12 +119,27 @@ NoteList apply (const NoteList& melody, int keyRoot, bool minor, float width, fl
                 busy = busy || (x.start <= t + 1e-6 && x.start + x.length > t + 0.02);
                 if (x.start <= t && (prev == nullptr || x.start > prev->start)) prev = &x;
             }
-            if (busy || prev == nullptr || r.nextFloat() > random * 0.5f) continue;
+            if (busy || prev == nullptr || r.nextFloat() > amt * 0.5f) continue;
             const int p = moveScale (prev->pitch, r.nextInt (5) - 2, root, minor);
             res.push_back ({ juce::jlimit (24, 108, p), t, std::min (grid * 0.85, end - t), prev->velocity * (0.75f + 0.2f * r.nextFloat()), prev->channel });
         }
         mel = res;
         sortNotes (mel);
+    }
+
+    // РАНДОМ: ничего не убирает и не добавляет — случайно удлиняет или укорачивает ноты
+    if (random > 0.02f && ! mel.empty())
+    {
+        juce::Random rl (seedOf (melody) * 7 + 3);
+        for (size_t i = 0; i < mel.size(); ++i)
+        {
+            auto& x = mel[i];
+            const double k = rl.nextBool() ? 1.0 + random * 1.2 * rl.nextDouble() : 1.0 - random * 0.65 * rl.nextDouble();
+            double limit = end - x.start;                       // не дальше конца фразы
+            for (size_t j = i + 1; j < mel.size(); ++j)         // и не наезжать на ту же ноту дальше
+                if (mel[j].pitch == x.pitch && mel[j].start > x.start + 1e-6) { limit = std::min (limit, mel[j].start - x.start - 0.01); break; }
+            x.length = juce::jlimit (0.06, std::max (0.06, limit), x.length * k);
+        }
     }
 
     // ШИРИНА: подголоски и октавы — чем больше, тем больше нот и октав

@@ -103,6 +103,7 @@ public:
     // ручки аккордов и мелодии 0..1: ШИРИНА (ноты и октавы), МЕЛОДИЧНОСТЬ (распад на мелодию), РАНДОМ (убрать/добавить в промежутках)
     std::atomic<float> chordWidth { 0.0f }, chordMelodic { 0.0f }, chordRandom { 0.0f };
     std::atomic<float> melWidth { 0.0f }, melMelodic { 0.0f }, melRandom { 0.0f };
+    std::atomic<int> melOctave { 0 }, chordOctave { 0 };   // сдвиг на октавы (−3…+3)
     std::atomic<int> drumStyle { 0 };        // семейство жанра 0..5 (+ особые)
     std::atomic<float> drumLevel { 0.8f };
     juce::AudioParameterFloat* volume = nullptr; // громкость, дБ

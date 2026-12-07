@@ -477,6 +477,18 @@ int main()
                 const int si = z.session.selected;
                 const bool moodPick = si >= 0 && vs[(size_t) si].mood == 1 && z.session.chords.size() == vs[(size_t) si].chords.size()
                                       && z.session.chords[0].degree == vs[(size_t) si].chords[0].degree;
+                {
+                    std::vector<OctaveWheel*> wheels;
+                    for (auto* c : ed->getChildren()) if (auto* w = dynamic_cast<OctaveWheel*> (c)) wheels.push_back (w);
+                    juce::MouseWheelDetails up {}; up.deltaY = 0.2f;
+                    juce::MouseWheelDetails dn {}; dn.deltaY = -0.2f;
+                    if (wheels.size() != 2) { std::cout << "нет переключателей октавы\n"; return 1; }
+                    for (auto* w : wheels) { w->mouseWheelMove (me, up); w->mouseWheelMove (me, up); }
+                    const bool upOk = z.melOctave.load() == 2 && z.chordOctave.load() == 2;
+                    for (auto* w : wheels) for (int k = 0; k < 2; ++k) w->mouseWheelMove (me, dn);
+                    std::cout << "Октава колесом: вверх " << upOk << ", обратно " << (z.melOctave.load() == 0 && z.chordOctave.load() == 0) << "\n";
+                    if (! upOk || z.melOctave.load() != 0 || z.chordOctave.load() != 0) return 1;
+                }
                 const bool togglesKept = ! z.chordsInPreview.load() && ! z.melodyOn.load() && ! z.drumsOn.load();
                 std::cout << "Выбор в разделе «Грустное»: " << moodPick << ", выключатели не тронуты " << togglesKept << "\n";
                 if (! moodPick || ! togglesKept) return 1;
@@ -555,11 +567,17 @@ int main()
                     auto rnd = Chords::render (z.session.chords, a.keyRoot, a.minor, 0.6f, 0, 0.0f, 0.6f, 1.0f);
                     std::set<double> starts; for (auto& n : mel) starts.insert (n.start);
                     double sounding = 0; for (auto& n : mel) sounding += n.length;
-                    bool differ = rnd.size() != mel.size();
-                    for (size_t k = 0; ! differ && k < rnd.size(); ++k) differ = rnd[k].pitch != mel[k].pitch || rnd[k].start != mel[k].start;
+                    // РАНДОМ теперь только меняет длины: те же ноты, те же начала, другие длительности
+                    bool differ = false, sameNotes = rnd.size() == mel.size();
+                    for (size_t k = 0; sameNotes && k < rnd.size(); ++k)
+                    {
+                        sameNotes = rnd[k].pitch == mel[k].pitch && std::abs (rnd[k].start - mel[k].start) < 1e-9;
+                        differ = differ || std::abs (rnd[k].length - mel[k].length) > 1e-3;
+                    }
+                    differ = differ && sameNotes;
                     const bool mOk = inChordAll (mel) && inChordAll (rnd) && starts.size() > z.session.chords.size() * 4;
                     std::cout << "Мелодичность аккордов: ударов " << starts.size() << " (было " << z.session.chords.size()
-                              << "), рандом меняет рисунок " << differ << ", ноты из аккорда " << mOk << "\n";
+                              << "), рандом меняет только длины " << differ << ", ноты из аккорда " << mOk << "\n";
                     if (! mOk || ! differ) return 1;
                     // «обновить аккорд»: меняется только этот участок
                     juce::Component* lane = nullptr;
@@ -588,6 +606,17 @@ int main()
                     std::cout << "Ручки мелодии: ширина " << line.size() << " → " << w.size() << " нот (" << (hi - lo) << " полутонов), мелодичность "
                               << m.size() << " нот, ноль = без изменений " << (r0.size() == line.size()) << ", в ладу " << inKey << "\n";
                     if (w.size() < line.size() * 4 || hi - lo < 24 || m.size() < 8 || r0.size() != line.size() || ! inKey) return 1;
+                    auto rl = MelodyShape::apply (line, a.keyRoot, a.minor, 0.0f, 0.0f, 1.0f);
+                    bool lenOnly = rl.size() == line.size(), lenChanged = false;
+                    for (size_t k = 0; lenOnly && k < rl.size(); ++k)
+                    {
+                        lenOnly = rl[k].pitch == line[k].pitch && rl[k].start == line[k].start;
+                        lenChanged = lenChanged || std::abs (rl[k].length - line[k].length) > 1e-3;
+                    }
+                    auto o1 = MelodyShape::apply (line, a.keyRoot, a.minor, 0.0f, 0.0f, 0.0f, -1);
+                    const bool octOk = o1.size() == line.size() && o1[0].pitch == line[0].pitch - 12;
+                    std::cout << "Рандом мелодии: только длины " << (lenOnly && lenChanged) << "; октава −1 " << octOk << "\n";
+                    if (! lenOnly || ! lenChanged || ! octOk) return 1;
                     // ручки сохраняются в проекте
                     z.chordMelodic.store (0.42f); z.melRandom.store (0.37f);
                     juce::MemoryBlock mb; z.getStateInformation (mb);

@@ -315,16 +315,17 @@ NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocit
             seg = res;
         }
 
-        // РАНДОМ: где-то убрать ноту, где-то добавить в промежуток — аккорд тот же
-        if (random > 0.02f && ! seg.empty())
+        // МЕЛОДИЧНОСТЬ (вторая половина): в промежутках где-то убрать ноту, где-то добавить ноту того же аккорда
+        if (melodic > 0.02f && ! seg.empty())
         {
+            const float amt = melodic * 0.8f;
             std::sort (seg.begin(), seg.end(), [] (const MNote& x, const MNote& y) { return x.start < y.start; });
             NoteList res;
             const double first = seg.front().start;
             for (auto& x : seg)
             {
                 const bool firstHit = std::abs (x.start - first) < 1e-6;
-                if (! firstHit && r.nextFloat() < random * 0.4f) continue;   // убрать
+                if (! firstHit && r.nextFloat() < amt * 0.4f) continue;   // убрать
                 res.push_back (x);
             }
             const double grid = melodic > 0.67f ? 0.25 : 0.5;
@@ -332,12 +333,24 @@ NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocit
             {
                 bool busy = false;
                 for (auto& x : res) busy = busy || (x.start <= t + 1e-6 && x.start + x.length > t + 0.02);
-                if (busy || r.nextFloat() > random * 0.55f) continue;
+                if (busy || r.nextFloat() > amt * 0.55f) continue;
                 int p = tones[(size_t) r.nextInt (n)];
                 if (r.nextFloat() < 0.3f) p += 12;
                 res.push_back ({ juce::jlimit (24, 108, p), t, std::min (grid * 0.85, end - t - 0.01), velocity * (0.7f + 0.2f * r.nextFloat()), 2 });
             }
             seg = res;
+        }
+
+        // РАНДОМ: ноты не убираются и не добавляются — случайно длиннее или короче (в пределах аккорда)
+        if (random > 0.02f && ! seg.empty())
+        {
+            juce::Random rl ((juce::int64) c.var * 104729 + (juce::int64) ci * 977 + 11);
+            for (auto& x : seg)
+            {
+                const double k = rl.nextBool() ? 1.0 + random * 1.2 * rl.nextDouble()      // длиннее
+                                               : 1.0 - random * 0.65 * rl.nextDouble();    // короче
+                x.length = juce::jlimit (0.06, std::max (0.06, end - x.start - 0.01), x.length * k);
+            }
         }
         out.insert (out.end(), seg.begin(), seg.end());
     }

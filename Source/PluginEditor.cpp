@@ -143,7 +143,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.16.3", juce::dontSendNotification);
+    versionLabel.setText ("0.17", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -531,7 +531,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     chordsToggle.onClick = [this] { proc.chordsInPreview.store (chordsToggle.getToggleState()); restartPreview (true); };
     addAndMakeVisible (chordsToggle);
     advSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    advSlider.setTooltip (RU ("Рандом: в промежутках где-то убирает ноту, где-то добавляет — аккорд тот же, настроение чуть другое"));
+    advSlider.setTooltip (RU ("Рандом: случайно удлиняет или укорачивает ноты аккорда — ничего не убирает и не добавляет"));
     for (auto* k : { &spreadKnob, &colourKnob })
     {
         k->setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -541,7 +541,8 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         addAndMakeVisible (*k);
     }
     spreadKnob.setTooltip (RU ("Ширина: сколько нот в аккорде и сколько октав они задевают — от плотного трезвучия до широкого с 7/9/11/13"));
-    colourKnob.setTooltip (RU ("Мелодичность: аккорд распадается на мелодию из своих же нот — чем больше, тем чаще и мельче удары, с промежутками"));
+    colourKnob.setTooltip (RU ("Мелодичность: аккорд распадается на мелодию из своих же нот — чем больше, тем чаще удары; "
+                               "в промежутках где-то нота убирается, где-то добавляется нота того же аккорда"));
     spreadKnob.setValue (proc.chordWidth.load(), juce::dontSendNotification);
     colourKnob.setValue (proc.chordMelodic.load(), juce::dontSendNotification);
     auto chordKnobChanged = [this]
@@ -559,12 +560,33 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     advSlider.setRange (0.0, 1.0, 0.01);
     advSlider.setValue (proc.chordRandom.load(), juce::dontSendNotification);
     advSlider.onValueChange = chordKnobChanged;
+    // переключатели октавы в шапках МЕЛОДИЯ и АККОРДЫ
+    melOctave.value = proc.melOctave.load();
+    chordOctave.value = proc.chordOctave.load();
+    melOctave.setTooltip (RU ("Октава мелодии: наведи и крути колесо — вверх на октаву выше, вниз на октаву ниже (или клик по стрелке)"));
+    chordOctave.setTooltip (RU ("Октава аккордов: наведи и крути колесо — вверх на октаву выше, вниз на октаву ниже (или клик по стрелке)"));
+    melOctave.onChange = [this] (int v)
+    {
+        proc.melOctave.store (v);
+        showNotes (rawShown, rawShownLen);
+        restartPreview (true);
+        statusLabel.setText (RU ("Мелодия: октава ") + (v > 0 ? "+" : "") + juce::String (v), juce::dontSendNotification);
+    };
+    chordOctave.onChange = [this] (int v)
+    {
+        proc.chordOctave.store (v);
+        roll.setChordNotes (chordNotes (chords, 0.55f));
+        restartPreview (true);
+        statusLabel.setText (RU ("Аккорды: октава ") + (v > 0 ? "+" : "") + juce::String (v), juce::dontSendNotification);
+    };
+    addAndMakeVisible (melOctave);
+    addAndMakeVisible (chordOctave);
     // МЕЛОДИЯ: те же три ручки
     {
         const char* names[] = { "ШИРИНА", "МЕЛОДИЧН.", "РАНДОМ" };
         const char* tips[] = { "Ширина мелодии: добавляет подголоски (терция, секста ниже) и октавы — больше нот, шире по октавам",
-                               "Мелодичность: длинные ноты распадаются на короткие ходы по ладу, с промежутками",
-                               "Рандом: где-то убирает ноту, где-то добавляет ноту лада в промежуток" };
+                               "Мелодичность: длинные ноты распадаются на короткие ходы по ладу; в промежутках где-то нота убирается, где-то добавляется",
+                               "Рандом: случайно удлиняет или укорачивает ноты — ничего не убирает и не добавляет" };
         std::atomic<float>* vals[] = { &proc.melWidth, &proc.melMelodic, &proc.melRandom };
         for (int i = 0; i < 3; ++i)
         {
@@ -600,7 +622,12 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     advRight.setColour (juce::Label::textColourId, dim);
     advLeft.setJustificationType (juce::Justification::centredRight);
     chordLane.onChanged = [this] { chords = chordLane.getChords(); chordsChanged(); };
-    chordLane.onAudition = [this] (const std::vector<int>& pitches, bool on) { proc.auditionNotes (pitches, on); };
+    chordLane.onAudition = [this] (const std::vector<int>& pitches, bool on)
+    {
+        auto ps = pitches;
+        for (auto& p : ps) p = juce::jlimit (0, 127, p + proc.chordOctave.load() * 12);
+        proc.auditionNotes (ps, on);
+    };
     chordLane.onDragging = [this] { roll.setChordNotes (chordNotes (chordLane.getChords(), 0.55f)); };
     chordLane.setTooltip (RU ("Аккорды: колесо мыши над нотами = сменить аккорд, Shift+колесо = тип, "
                               "тянуть синюю границу = длина, зажать название = послушать, ПКМ = разделить/объединить"));
@@ -829,7 +856,7 @@ void MelodyHelperEditor::paint (juce::Graphics& g)
     }
 
 
-    for (auto& m : modules) Theme::drawModule (g, m.r, m.title, m.c, &brushedTex);
+    for (auto& m : modules) Theme::drawModule (g, m.r, m.title, m.c, &brushedTex, m.arrows);
     for (auto* c : { &listCard, &rollCard, &detailsCard })
         if (! c->isEmpty()) Theme::drawCard (g, c->toFloat(), 10.0f, &brushedTex);
     // сетки точек в свободных местах модулей
@@ -1001,6 +1028,8 @@ void MelodyHelperEditor::resized()
     // АККОРДЫ: генерация, идеи, звук, как играть, ручки ШИРИНА / МЕЛОДИЧНОСТЬ / РАНДОМ
     {
         auto c = addModule (wChord, RU ("АККОРДЫ"), Theme::chordCol);
+        modules.back().arrows = false;
+        chordOctave.setBounds (modules.back().r.getRight() - 16 - 72, modules.back().r.getY() + 5, 72, 20);
         auto r1 = c.removeFromTop (28);
         chordIdeasBtn.setBounds (r1.removeFromRight (juce::jmin (84, r1.getWidth() / 2)));
         r1.removeFromRight (6);
@@ -1024,6 +1053,8 @@ void MelodyHelperEditor::resized()
     // МЕЛОДИЯ: звук и генерация линий
     {
         auto c = addModule (wMel, RU ("МЕЛОДИЯ"), Theme::ideasCol);
+        modules.back().arrows = false;
+        melOctave.setBounds (modules.back().r.getRight() - 16 - 72, modules.back().r.getY() + 5, 72, 20);
         auto r1 = c.removeFromTop (26);
         melWinBtn.setBounds (r1.removeFromRight (28));
         melodyToggle.setBounds (r1);
@@ -1304,13 +1335,17 @@ double MelodyHelperEditor::barLength() const
 // ---- аккорды ----
 NoteList MelodyHelperEditor::chordNotes (const ChordList& c, float vel) const
 {
-    return Chords::render (c, analysis.keyRoot, analysis.minor, vel, proc.chordStyle.load(),
-                           proc.chordWidth.load(), proc.chordMelodic.load(), proc.chordRandom.load());
+    auto out = Chords::render (c, analysis.keyRoot, analysis.minor, vel, proc.chordStyle.load(),
+                               proc.chordWidth.load(), proc.chordMelodic.load(), proc.chordRandom.load());
+    if (const int o = proc.chordOctave.load())
+        for (auto& n : out) n.pitch = juce::jlimit (0, 127, n.pitch + o * 12);
+    return out;
 }
 
 NoteList MelodyHelperEditor::melOut (const NoteList& n) const
 {
-    return MelodyShape::apply (n, analysis.keyRoot, analysis.minor, proc.melWidth.load(), proc.melMelodic.load(), proc.melRandom.load());
+    return MelodyShape::apply (n, analysis.keyRoot, analysis.minor, proc.melWidth.load(), proc.melMelodic.load(), proc.melRandom.load(),
+                               proc.melOctave.load());
 }
 
 void MelodyHelperEditor::showNotes (const NoteList& n, double len)
