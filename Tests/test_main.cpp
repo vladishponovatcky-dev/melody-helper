@@ -6,7 +6,9 @@
 #include "../Source/VoiceToMidi.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/Moods.h"
+#include "../Source/MelodyShape.h"
 #include <iostream>
+#include <set>
 
 struct Sung { int midi; double startBeat, lenBeat; float cents; double jitter; };
 static const Sung sung[] = { {57,0,1,-30,0.04}, {60,1,0.5,25,-0.03}, {59,1.5,0.5,-20,0.05}, {57,2,1,15,0.02},
@@ -502,6 +504,66 @@ int main()
                 }
                 std::cout << "Узоры аккордов: ровно " << flat.size() << " нот, узором до " << maxN << ", все ноты из аккорда " << allOk << "\n";
                 if (! allOk || maxN <= flat.size()) return 1;
+                // 0.16: МЕЛОДИЧНОСТЬ и РАНДОМ у аккордов — те же ноты аккорда, другой рисунок
+                {
+                    auto inChordAll = [&] (const NoteList& nl)
+                    {
+                        for (auto& n : nl)
+                        {
+                            const Chord* ch = nullptr;
+                            for (auto& c : z.session.chords) if (n.start >= c.start - 1e-6 && n.start < c.start + c.length - 1e-6) ch = &c;
+                            bool in = false;
+                            if (ch != nullptr) for (int p : Chords::pitches (*ch, a.keyRoot, a.minor)) in = in || (p - n.pitch) % 12 == 0;
+                            if (! in || n.start + n.length > ch->start + ch->length + 1e-6) return false;
+                        }
+                        return true;
+                    };
+                    auto mel = Chords::render (z.session.chords, a.keyRoot, a.minor, 0.6f, 0, 0.0f, 0.6f, 0.0f);
+                    auto rnd = Chords::render (z.session.chords, a.keyRoot, a.minor, 0.6f, 0, 0.0f, 0.6f, 1.0f);
+                    std::set<double> starts; for (auto& n : mel) starts.insert (n.start);
+                    double sounding = 0; for (auto& n : mel) sounding += n.length;
+                    bool differ = rnd.size() != mel.size();
+                    for (size_t k = 0; ! differ && k < rnd.size(); ++k) differ = rnd[k].pitch != mel[k].pitch || rnd[k].start != mel[k].start;
+                    const bool mOk = inChordAll (mel) && inChordAll (rnd) && starts.size() > z.session.chords.size() * 4;
+                    std::cout << "Мелодичность аккордов: ударов " << starts.size() << " (было " << z.session.chords.size()
+                              << "), рандом меняет рисунок " << differ << ", ноты из аккорда " << mOk << "\n";
+                    if (! mOk || ! differ) return 1;
+                    // «обновить аккорд»: меняется только этот участок
+                    juce::Component* lane = nullptr;
+                    for (auto* c : ed->getChildren()) if (dynamic_cast<ChordLane*> (c)) lane = c;
+                    auto* cl = dynamic_cast<ChordLane*> (lane);
+                    auto chBefore = z.session.chords;
+                    if (cl == nullptr || ! cl->onRefreshChord || chBefore.size() < 2) { std::cout << "нет кнопки «обновить аккорд»\n"; return 1; }
+                    cl->onRefreshChord (1);
+                    auto chAfter = z.getChords();
+                    bool othersSame = chAfter.size() == chBefore.size();
+                    for (size_t k = 0; othersSame && k < chAfter.size(); ++k) if (k != 1) othersSame = chAfter[k].degree == chBefore[k].degree;
+                    const bool changed = othersSame && chAfter[1].degree != chBefore[1].degree;
+                    std::cout << "Обновить аккорд: " << Chords::name (chBefore[1], a.keyRoot, a.minor) << " → "
+                              << Chords::name (chAfter[1], a.keyRoot, a.minor) << ", остальные те же " << othersSame << "\n";
+                    if (! changed) return 1;
+                    // три ручки МЕЛОДИИ
+                    NoteList line { { 60 + a.keyRoot, 0.0, 2.0, 0.8f }, { 64 + a.keyRoot, 2.0, 2.0, 0.8f }, { 67 + a.keyRoot, 4.0, 1.0, 0.8f } };
+                    if (a.minor) { line[1].pitch -= 1; }
+                    auto w = MelodyShape::apply (line, a.keyRoot, a.minor, 1.0f, 0.0f, 0.0f);
+                    auto m = MelodyShape::apply (line, a.keyRoot, a.minor, 0.0f, 0.8f, 0.0f);
+                    auto r0 = MelodyShape::apply (line, a.keyRoot, a.minor, 0.0f, 0.0f, 0.0f);
+                    int lo = 127, hi = 0; for (auto& n : w) { lo = std::min (lo, n.pitch); hi = std::max (hi, n.pitch); }
+                    bool inKey = true;
+                    for (auto* nl : { &w, &m })
+                        for (auto& n : *nl) { const int pc = ((n.pitch - a.keyRoot) % 12 + 12) % 12; inKey = inKey && std::find (a.scale.begin(), a.scale.end(), pc) != a.scale.end(); }
+                    std::cout << "Ручки мелодии: ширина " << line.size() << " → " << w.size() << " нот (" << (hi - lo) << " полутонов), мелодичность "
+                              << m.size() << " нот, ноль = без изменений " << (r0.size() == line.size()) << ", в ладу " << inKey << "\n";
+                    if (w.size() < line.size() * 4 || hi - lo < 24 || m.size() < 8 || r0.size() != line.size() || ! inKey) return 1;
+                    // ручки сохраняются в проекте
+                    z.chordMelodic.store (0.42f); z.melRandom.store (0.37f);
+                    juce::MemoryBlock mb; z.getStateInformation (mb);
+                    z.chordMelodic.store (0.0f); z.melRandom.store (0.0f);
+                    z.setStateInformation (mb.getData(), (int) mb.getSize());
+                    const bool kept2 = std::abs (z.chordMelodic.load() - 0.42f) < 1e-3 && std::abs (z.melRandom.load() - 0.37f) < 1e-3;
+                    std::cout << "Ручки сохранены в проекте: " << kept2 << "\n";
+                    if (! kept2) return 1;
+                }
             }
             if (auto* shotPath = std::getenv ("MH_SHOT"))
             {

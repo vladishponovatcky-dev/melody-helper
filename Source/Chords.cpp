@@ -207,29 +207,24 @@ std::vector<int> voicing (const Chord& c, int keyRoot, bool minor, float spread,
     return p;
 }
 
-NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style, float spread, float colour)
+NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocity, int style, float width, float melodic, float random)
 {
     NoteList out;
-    if (style <= 0)
+    for (size_t ci = 0; ci < chords.size(); ++ci)
     {
-        for (auto& c : chords)
-            for (int p : voicing (c, keyRoot, minor, spread, colour))
-                out.push_back ({ p, c.start, std::max (0.1, c.length - 0.02), velocity, 2 });
-        return out;
-    }
-    auto add = [&] (int p, double t, double len, double end, float v)
-    {
-        len = std::min (len, end - t - 0.01);
-        if (len > 0.04) out.push_back ({ juce::jlimit (24, 108, p), t, len, juce::jlimit (0.05f, 1.0f, v), 2 });
-    };
-    for (auto& c : chords)
-    {
-        auto tones = voicing (c, keyRoot, minor, spread, colour);
+        const auto& c = chords[ci];
+        auto tones = voicing (c, keyRoot, minor, width, width);
         if (tones.empty()) continue;
         const double s0 = c.start, end = c.start + c.length;
+        NoteList seg;
+        auto add = [&] (int p, double t, double len, float v)
+        {
+            len = std::min (len, end - t - 0.01);
+            if (len > 0.04 && t >= s0 - 1e-6 && t < end - 1e-6)
+                seg.push_back ({ juce::jlimit (24, 108, p), t, len, juce::jlimit (0.05f, 1.0f, v), 2 });
+        };
         const float acc = velocity * 1.1f, soft = velocity * 0.85f;
-        auto block = [&] (double t, double len, float v) { for (int p : tones) add (p, t, len, end, v); };
-        // узор из нот аккорда (две октавы): индексы по порядку
+        auto block = [&] (double t, double len, float v) { for (int p : tones) add (p, t, len, v); };
         std::vector<int> two (tones);
         for (int p : tones) two.push_back (p + 12);
         auto line = [&] (const std::vector<int>& idx, double step)
@@ -239,7 +234,7 @@ NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocit
             {
                 const int i = idx[(size_t) k % idx.size()];
                 const bool on = std::abs (std::fmod (t, 1.0)) < 1e-6;
-                add (two[(size_t) juce::jlimit (0, (int) two.size() - 1, i)], t, step * 0.95, end, on ? acc : soft);
+                add (two[(size_t) juce::jlimit (0, (int) two.size() - 1, i)], t, step * 0.95, on ? acc : soft);
             }
         };
         const int n = (int) tones.size();
@@ -266,14 +261,123 @@ NoteList render (const ChordList& chords, int keyRoot, bool minor, float velocit
                 for (double t = s0; t < end - 1e-6; t += 1.0)
                 {
                     const bool bass = std::abs (std::fmod (t - s0, 2.0)) < 1e-6;
-                    if (bass) add (tones[0] - 12, t, 1.0, end, acc);
-                    else for (int p : upper) add (p, t, 0.85, end, soft);
+                    if (bass) add (tones[0] - 12, t, 1.0, acc);
+                    else for (int p : upper) add (p, t, 0.85, soft);
                 }
                 break;
             }
             default: block (s0, c.length - 0.02, velocity); break;
         }
+
+        juce::Random r ((juce::int64) c.var * 7919 + (juce::int64) ci * 131 + c.degree * 17 + 3);
+
+        // МЕЛОДИЧНОСТЬ: каждый удар аккорда распадается на мелодию из его же нот
+        if (melodic > 0.02f && ! seg.empty())
+        {
+            const double step = melodic < 0.34f ? 1.0 : (melodic < 0.67f ? 0.5 : 0.25);
+            std::sort (seg.begin(), seg.end(), [] (const MNote& x, const MNote& y) { return x.start < y.start || (x.start == y.start && x.pitch < y.pitch); });
+            NoteList res;
+            int ptr = r.nextInt (juce::jmax (1, n));
+            int dir = r.nextBool() ? 1 : -1;
+            size_t i = 0;
+            while (i < seg.size())
+            {
+                // один «удар» — ноты с одинаковым началом
+                size_t j = i;
+                std::vector<int> hit;
+                double len = 0.0;
+                while (j < seg.size() && std::abs (seg[j].start - seg[i].start) < 1e-6) { hit.push_back (seg[j].pitch); len = std::max (len, seg[j].length); ++j; }
+                std::sort (hit.begin(), hit.end());
+                const double t0 = seg[i].start;
+                const float v0 = seg[i].velocity;
+                const int hn = (int) hit.size();
+                if (len < step * 1.5 && hn <= 1) { for (size_t k = i; k < j; ++k) res.push_back (seg[k]); i = j; continue; }
+                const int keep = juce::jlimit (1, hn, (int) std::lround (hn * (1.0f - melodic * 0.85f)));
+                int sub = 0;
+                for (double t = t0; t < t0 + std::max (len, step) - 1e-6 && t < end - 1e-6; t += step, ++sub)
+                {
+                    std::vector<int> pick;
+                    if (sub == 0) pick.push_back (hit.front());        // на сильную долю — бас аккорда
+                    ptr += dir * (r.nextFloat() < 0.75f ? 1 : 2);       // «мелодия» ходит по нотам аккорда
+                    if (ptr >= hn) { ptr = hn - 1 - (ptr - hn); dir = -1; }
+                    if (ptr < 0) { ptr = -ptr; dir = 1; }
+                    ptr = juce::jlimit (0, hn - 1, ptr);
+                    pick.push_back (hit[(size_t) ptr]);
+                    while ((int) pick.size() < keep) pick.push_back (hit[(size_t) r.nextInt (hn)]);
+                    std::sort (pick.begin(), pick.end());
+                    pick.erase (std::unique (pick.begin(), pick.end()), pick.end());
+                    const double nl = step * (0.92 - 0.35 * melodic);   // промежутки между ударами
+                    for (int p : pick)
+                        res.push_back ({ p, t, std::min (nl, end - t - 0.01), juce::jlimit (0.05f, 1.0f, sub == 0 ? v0 : v0 * (0.8f + 0.15f * r.nextFloat())), 2 });
+                }
+                i = j;
+            }
+            seg = res;
+        }
+
+        // РАНДОМ: где-то убрать ноту, где-то добавить в промежуток — аккорд тот же
+        if (random > 0.02f && ! seg.empty())
+        {
+            std::sort (seg.begin(), seg.end(), [] (const MNote& x, const MNote& y) { return x.start < y.start; });
+            NoteList res;
+            const double first = seg.front().start;
+            for (auto& x : seg)
+            {
+                const bool firstHit = std::abs (x.start - first) < 1e-6;
+                if (! firstHit && r.nextFloat() < random * 0.4f) continue;   // убрать
+                res.push_back (x);
+            }
+            const double grid = melodic > 0.67f ? 0.25 : 0.5;
+            for (double t = s0 + grid; t < end - grid * 0.5; t += grid)
+            {
+                bool busy = false;
+                for (auto& x : res) busy = busy || (x.start <= t + 1e-6 && x.start + x.length > t + 0.02);
+                if (busy || r.nextFloat() > random * 0.55f) continue;
+                int p = tones[(size_t) r.nextInt (n)];
+                if (r.nextFloat() < 0.3f) p += 12;
+                res.push_back ({ juce::jlimit (24, 108, p), t, std::min (grid * 0.85, end - t - 0.01), velocity * (0.7f + 0.2f * r.nextFloat()), 2 });
+            }
+            seg = res;
+        }
+        out.insert (out.end(), seg.begin(), seg.end());
     }
     return out;
+}
+
+Chord alternative (const ChordList& chords, int i, const NoteList& melody, const Analysis& a, juce::int64 seed)
+{
+    Chord c = chords[(size_t) i];
+    juce::Random r (seed);
+    const auto& prior = a.minor ? minPrior : majPrior;
+    const int prev = i > 0 ? chords[(size_t) i - 1].degree : -1;
+    const int next = i + 1 < (int) chords.size() ? chords[(size_t) i + 1].degree : -1;
+    const double t0 = c.start, t1 = c.start + c.length;
+    double score[7], best = -1e9;
+    for (int d = 0; d < 7; ++d)
+    {
+        Chord t { d, c.type, t0, c.length };
+        std::vector<int> pcs;
+        for (int p : pitches (t, a.keyRoot, a.minor)) pcs.push_back (p % 12);
+        double fit = 0, total = 0;
+        for (auto& n : melody)
+        {
+            const double ov = std::min (t1, n.start + n.length) - std::max (t0, n.start);
+            if (ov <= 0) continue;
+            fit += std::find (pcs.begin(), pcs.end(), n.pitch % 12) != pcs.end() ? ov : -0.5 * ov;
+            total += ov;
+        }
+        double sc = total > 0 ? fit / total : 0.3;
+        sc += 0.5 * (prev < 0 ? 0.5 : prior[prev][d]) + 0.3 * (next < 0 ? 0.5 : prior[d][next]);
+        if (d == (a.minor ? 1 : 6)) sc -= 0.4;
+        if (d == c.degree) sc = -1e9;                 // нужен другой аккорд
+        score[d] = sc;
+        best = std::max (best, sc);
+    }
+    double pr[7], sum = 0;
+    for (int d = 0; d < 7; ++d) { pr[d] = d == c.degree ? 0.0 : std::exp ((score[d] - best) / 0.35); sum += pr[d]; }
+    double x = r.nextDouble() * sum;
+    for (int d = 0; d < 7; ++d) { x -= pr[d]; if (x <= 0 && pr[d] > 0) { c.degree = d; break; } }
+    c.var = r.nextInt (100000);
+    return c;
 }
 }

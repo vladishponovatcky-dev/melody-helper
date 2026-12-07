@@ -4,6 +4,7 @@
 #include "BinaryData.h"
 #include "Chords.h"
 #include "LineGen.h"
+#include "MelodyShape.h"
 
 namespace
 {
@@ -135,7 +136,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.15", juce::dontSendNotification);
+    versionLabel.setText ("0.16", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -224,7 +225,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     }
     advLabel.setText (RU ("РАНДОМ"), juce::dontSendNotification);
     spreadLabel.setText (RU ("ШИРИНА"), juce::dontSendNotification);
-    colourLabel.setText (RU ("ИНТЕРВАЛЫ"), juce::dontSendNotification);
+    colourLabel.setText (RU ("МЕЛОДИЧН."), juce::dontSendNotification);
     strengthLabel.setText (RU ("РОВНОСТЬ"), juce::dontSendNotification);
     drumLabel.setText (RU ("УРОВЕНЬ"), juce::dontSendNotification);
     Theme::setIcon (prevGenre, "left");
@@ -295,7 +296,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         chordLane.setChords ({}, 4.0, 4.0, 0, false);
         melody.clear(); variants.clear(); analysis = {}; selected = -1; scratchMode = false;
         proc.bars.store (0);
-        list.updateContent(); roll.setNotes ({}, 4.0); details.clear();
+        list.updateContent(); showNotes ({}, 4.0); details.clear();
         infoLabel.setText (RU ("Очищено. Запусти воспроизведение в FL — ноты дорожки запишутся."), juce::dontSendNotification);
         updateBpmText();
     };
@@ -328,7 +329,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         playing = -1;
         shown = -1;
         restartPreview (false);
-        { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
+        { shown = -1; showNotes (melody, analysis.lengthBeats); }
         list.repaint();
         statusLabel.setText (RU ("Играет: оригинал"), juce::dontSendNotification);
     };
@@ -356,7 +357,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         juce::File first;
         if (haveVariant || ! melody.empty())
         {
-            const auto& notes = haveVariant ? variants[(size_t) selected].notes : melody;
+            const auto notes = melOut (haveVariant ? variants[(size_t) selected].notes : melody);
             auto tmp = writeMidi (notes, analysis.lengthBeats, name);
             first = dir.getNonexistentChildFile (tmp.getFileNameWithoutExtension(), ".mid");
             if (tmp.copyFileTo (first)) ++saved;
@@ -513,7 +514,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     chordsToggle.onClick = [this] { proc.chordsInPreview.store (chordsToggle.getToggleState()); restartPreview (true); };
     addAndMakeVisible (chordsToggle);
     advSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    advSlider.setTooltip (RU ("Рандом: чем сильнее крутишь, тем случайнее выбор аккордов (отпусти — аккорды перегенерируются)"));
+    advSlider.setTooltip (RU ("Рандом: в промежутках где-то убирает ноту, где-то добавляет — аккорд тот же, настроение чуть другое"));
     for (auto* k : { &spreadKnob, &colourKnob })
     {
         k->setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
@@ -522,14 +523,15 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
         Theme::setColour (*k, Theme::chordCol);
         addAndMakeVisible (*k);
     }
-    spreadKnob.setTooltip (RU ("Ширина: насколько аккорд растянут по октавам — от плотного к открытому, с басом снизу и дублями сверху"));
-    colourKnob.setTooltip (RU ("Интервалы: сколько добавить к аккорду — септима, нона, ундецима, терцдецима"));
-    spreadKnob.setValue (proc.chordSpread.load(), juce::dontSendNotification);
-    colourKnob.setValue (proc.chordColour.load(), juce::dontSendNotification);
+    spreadKnob.setTooltip (RU ("Ширина: сколько нот в аккорде и сколько октав они задевают — от плотного трезвучия до широкого с 7/9/11/13"));
+    colourKnob.setTooltip (RU ("Мелодичность: аккорд распадается на мелодию из своих же нот — чем больше, тем чаще и мельче удары, с промежутками"));
+    spreadKnob.setValue (proc.chordWidth.load(), juce::dontSendNotification);
+    colourKnob.setValue (proc.chordMelodic.load(), juce::dontSendNotification);
     auto chordKnobChanged = [this]
     {
-        proc.chordSpread.store ((float) spreadKnob.getValue());
-        proc.chordColour.store ((float) colourKnob.getValue());
+        proc.chordWidth.store ((float) spreadKnob.getValue());
+        proc.chordMelodic.store ((float) colourKnob.getValue());
+        proc.chordRandom.store ((float) advSlider.getValue());
         roll.setChordNotes (chordNotes (chords, 0.55f));
         restartPreview (true);
     };
@@ -538,9 +540,40 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     Theme::setColour (advSlider, Theme::chordCol);
     advSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     advSlider.setRange (0.0, 1.0, 0.01);
-    advSlider.setValue (proc.adventurous.load(), juce::dontSendNotification);
-    advSlider.onValueChange = [this] { proc.adventurous.store ((float) advSlider.getValue()); };
-    advSlider.onDragEnd = [this] { generateChords(); };
+    advSlider.setValue (proc.chordRandom.load(), juce::dontSendNotification);
+    advSlider.onValueChange = chordKnobChanged;
+    // МЕЛОДИЯ: те же три ручки
+    {
+        const char* names[] = { "ШИРИНА", "МЕЛОДИЧН.", "РАНДОМ" };
+        const char* tips[] = { "Ширина мелодии: добавляет подголоски (терция, секста ниже) и октавы — больше нот, шире по октавам",
+                               "Мелодичность: длинные ноты распадаются на короткие ходы по ладу, с промежутками",
+                               "Рандом: где-то убирает ноту, где-то добавляет ноту лада в промежуток" };
+        std::atomic<float>* vals[] = { &proc.melWidth, &proc.melMelodic, &proc.melRandom };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto& k = melKnobs[i];
+            k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            k.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            k.setRange (0.0, 1.0, 0.01);
+            k.setValue (vals[i]->load(), juce::dontSendNotification);
+            k.setTooltip (RU (tips[i]));
+            Theme::setColour (k, Theme::ideasCol);
+            k.onValueChange = [this, i, v = vals[i]]
+            {
+                v->store ((float) melKnobs[i].getValue());
+                showNotes (rawShown, rawShownLen);
+                restartPreview (true);
+            };
+            addAndMakeVisible (k);
+            auto& l = melKnobLabels[i];
+            l.setText (RU (names[i]), juce::dontSendNotification);
+            l.setFont (Theme::fontCaps (10.0f));
+            l.setJustificationType (juce::Justification::centred);
+            l.setMinimumHorizontalScale (0.7f);
+            l.setColour (juce::Label::textColourId, Theme::inkDim);
+            addAndMakeVisible (l);
+        }
+    }
     addAndMakeVisible (advSlider);
     advLeft.setText (RU ("Обычные"), juce::dontSendNotification);
     advRight.setText (RU ("Смелые"), juce::dontSendNotification);
@@ -556,6 +589,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
                               "тянуть синюю границу = длина, зажать название = послушать, ПКМ = разделить/объединить"));
     roll.topBand = chordLane.band;
     chordLane.onRefresh = [this] (int i) { refreshSegment (i); };
+    chordLane.onRefreshChord = [this] (int i) { refreshChord (i); };
     roll.onWheel = [this] (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
     {
         chordLane.mouseWheelMove (e.getEventRelativeTo (&chordLane), w);
@@ -600,8 +634,8 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     roll.makeMidiFile = [this]
     {
         if (selected >= 0 && selected < (int) variants.size())
-            return writeMidi (variants[(size_t) selected].notes, variants[(size_t) selected].lengthBeats, variants[(size_t) selected].title);
-        return writeMidi (melody, analysis.lengthBeats, "original");
+            return writeMidi (melOut (variants[(size_t) selected].notes), variants[(size_t) selected].lengthBeats, variants[(size_t) selected].title);
+        return writeMidi (melOut (melody), analysis.lengthBeats, "original");
     };
     addAndMakeVisible (roll);
     addAndMakeVisible (chordLane);   // поверх piano roll
@@ -642,7 +676,7 @@ void MelodyHelperEditor::restoreFromSession()
     else
     {
         list.deselectAllRows();
-        { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
+        { shown = -1; showNotes (melody, analysis.lengthBeats); }
         details.setText (ses.details.isNotEmpty() ? ses.details
                                                   : RU ("Нажми на вариант слева, и он сразу заиграет."));
     }
@@ -702,19 +736,34 @@ MelodyHelperEditor::~MelodyHelperEditor()
 void MelodyHelperEditor::paint (juce::Graphics& g)
 {
     // фон: светлая крашеная панель с тонкой «шлифовкой» и мягким светом
-    g.setGradientFill (juce::ColourGradient (Theme::bgTop, 0, 0, Theme::bgBottom, 0, (float) getHeight(), false));
-    g.fillAll();
+    // фон: небесно-голубой корпус из шлифованного металла (кэш — перерисовывается только при смене размера)
+    if (bgCache.getWidth() != getWidth() || bgCache.getHeight() != getHeight())
     {
-        juce::Random rr (7);
-        for (int y = 0; y < getHeight(); y += 2)
-        {
-            g.setColour ((rr.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.018f + rr.nextFloat() * 0.02f));
-            g.fillRect (0, y, getWidth(), 1);
-        }
+        bgCache = juce::Image (juce::Image::ARGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), true);
+        juce::Graphics bg (bgCache);
+        juce::ColourGradient base (Theme::bgTop, 0, 0, Theme::bgBottom, 0, (float) getHeight(), false);
+        bg.setGradientFill (base);
+        bg.fillAll();
+        bg.setTiledImageFill (brushedTex, 0, 0, 1.0f);
+        bg.fillAll();
+        // широкие мягкие блики, как на анодированном алюминии
+        juce::ColourGradient sheen (juce::Colours::white.withAlpha (0.0f), 0.0f, 0.0f,
+                                    juce::Colours::white.withAlpha (0.0f), (float) getWidth(), (float) getHeight(), false);
+        sheen.addColour (0.18, juce::Colours::white.withAlpha (0.0f));
+        sheen.addColour (0.30, juce::Colours::white.withAlpha (0.35f));
+        sheen.addColour (0.42, juce::Colours::white.withAlpha (0.0f));
+        sheen.addColour (0.62, juce::Colours::white.withAlpha (0.0f));
+        sheen.addColour (0.72, juce::Colours::white.withAlpha (0.18f));
+        sheen.addColour (0.82, juce::Colours::white.withAlpha (0.0f));
+        bg.setGradientFill (sheen);
+        bg.fillAll();
+        // фаска по краю корпуса
+        bg.setColour (juce::Colours::white.withAlpha (0.8f));
+        bg.drawRect (getLocalBounds().toFloat(), 1.5f);
+        bg.setColour (juce::Colour (0xff4f6d86).withAlpha (0.4f));
+        bg.drawLine (0.0f, (float) getHeight() - 0.5f, (float) getWidth(), (float) getHeight() - 0.5f, 1.0f);
     }
-    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.35f), (float) getWidth() * 0.35f, 0.0f,
-                                             juce::Colours::transparentWhite, (float) getWidth() * 0.35f, 420.0f, true));
-    g.fillRect (getLocalBounds().withHeight (420));
+    g.drawImageAt (bgCache, 0, 0);
     // винты по углам
     for (auto pt : { juce::Point<float> (8.0f, 8.0f), juce::Point<float> ((float) getWidth() - 8.0f, 8.0f),
                      juce::Point<float> (8.0f, (float) getHeight() - 8.0f), juce::Point<float> ((float) getWidth() - 8.0f, (float) getHeight() - 8.0f) })
@@ -755,23 +804,17 @@ void MelodyHelperEditor::paint (juce::Graphics& g)
         if (nr > 0) Theme::drawArrowRow (g, (float) nextGenre.getRight() + 10.0f, cy, nr, true, Theme::ink.withAlpha (0.7f));
         if (rightFree > 0.0f) Theme::drawCross (g, { (float) sourceBox.getX() - 17.0f, cy }, 4.5f, Theme::ink.withAlpha (0.7f));
     }
+
+
+    for (auto& m : modules) Theme::drawModule (g, m.r, m.title, m.c, &brushedTex);
+    for (auto* c : { &listCard, &rollCard, &detailsCard })
+        if (! c->isEmpty()) Theme::drawCard (g, c->toFloat(), 10.0f, &brushedTex);
     // сетки точек в свободных местах модулей
     if (! voiceNoteRect.isEmpty() && modules.size() > 0)
     {
         auto mr = modules[0].r.toFloat();
-        Theme::drawDotGrid (g, mr.getRight() - 52.0f, mr.getBottom() - 28.0f, 7, 3, Theme::ink.withAlpha (0.45f));
+        Theme::drawDotGrid (g, mr.getRight() - 58.0f, mr.getBottom() - 30.0f, 7, 3, Theme::ink.withAlpha (0.45f));
     }
-    if (modules.size() > 3)
-    {
-        auto mr = modules[3].r.toFloat();
-        Theme::drawArrowRow (g, mr.getX() + 14.0f, mr.getBottom() - 18.0f, 4, true, Theme::accent);
-        Theme::drawStar (g, { mr.getRight() - 20.0f, mr.getBottom() - 20.0f }, 8.0f, Theme::ink.withAlpha (0.85f));
-    }
-
-
-    for (auto& m : modules) Theme::drawModule (g, m.r, m.title, m.c);
-    for (auto* c : { &listCard, &rollCard, &detailsCard })
-        if (! c->isEmpty()) Theme::drawCard (g, c->toFloat());
     if (! listCard.isEmpty()) Theme::drawScreen (g, list.getBounds().toFloat().expanded (4.0f), 6.0f);
     if (! detailsCard.isEmpty()) Theme::drawScreen (g, details.getBounds().toFloat().expanded (6.0f, 4.0f), 6.0f);
 
@@ -874,8 +917,8 @@ void MelodyHelperEditor::resized()
     // ---- модули ----
     auto row = r.removeFromTop (240);
     const int total = row.getWidth() - 5 * gap;
-    const int wVoice = total * 23 / 100, wHarm = total * 18 / 100, wChord = total * 22 / 100,
-              wMel = total * 14 / 100, wDrum = total * 14 / 100;
+    const int wVoice = total * 21 / 100, wHarm = total * 16 / 100, wChord = total * 21 / 100,
+              wMel = total * 20 / 100, wDrum = total * 13 / 100;
     auto addModule = [&] (int w, const juce::String& t, juce::Colour c)
     {
         auto mr = w > 0 ? row.removeFromLeft (w) : row;
@@ -932,7 +975,7 @@ void MelodyHelperEditor::resized()
         c.removeFromBottom (4);
         bpmLabel.setBounds (c);
     }
-    // АККОРДЫ: генерация, идеи, звук, как играть, ручки ШИРИНА / ИНТЕРВАЛЫ / РАНДОМ
+    // АККОРДЫ: генерация, идеи, звук, как играть, ручки ШИРИНА / МЕЛОДИЧНОСТЬ / РАНДОМ
     {
         auto c = addModule (wChord, RU ("АККОРДЫ"), Theme::chordCol);
         auto r1 = c.removeFromTop (28);
@@ -964,9 +1007,19 @@ void MelodyHelperEditor::resized()
         c.removeFromTop (6);
         melSoundBox.setBounds (c.removeFromTop (26));
         c.removeFromTop (6);
-        melGenBtn.setBounds (c.removeFromTop (28));
-        c.removeFromTop (6);
-        arpBtn.setBounds (c.removeFromTop (28));
+        auto r2 = c.removeFromTop (28);
+        melGenBtn.setBounds (r2.removeFromLeft (r2.getWidth() / 2 - 3));
+        r2.removeFromLeft (6);
+        arpBtn.setBounds (r2);
+        c.removeFromTop (4);
+        const int kw = c.getWidth() / 3;
+        for (int i = 0; i < 3; ++i)
+        {
+            auto col = i < 2 ? c.removeFromLeft (kw) : c;
+            melKnobLabels[i].setBounds (col.removeFromBottom (14));
+            const int d = juce::jmin (col.getWidth(), col.getHeight());
+            melKnobs[i].setBounds (col.withSizeKeepingCentre (d, d));
+        }
     }
     // УДАРНЫЕ: набор, части, уровень
     {
@@ -1226,7 +1279,19 @@ double MelodyHelperEditor::barLength() const
 // ---- аккорды ----
 NoteList MelodyHelperEditor::chordNotes (const ChordList& c, float vel) const
 {
-    return Chords::render (c, analysis.keyRoot, analysis.minor, vel, proc.chordStyle.load(), proc.chordSpread.load(), proc.chordColour.load());
+    return Chords::render (c, analysis.keyRoot, analysis.minor, vel, proc.chordStyle.load(),
+                           proc.chordWidth.load(), proc.chordMelodic.load(), proc.chordRandom.load());
+}
+
+NoteList MelodyHelperEditor::melOut (const NoteList& n) const
+{
+    return MelodyShape::apply (n, analysis.keyRoot, analysis.minor, proc.melWidth.load(), proc.melMelodic.load(), proc.melRandom.load());
+}
+
+void MelodyHelperEditor::showNotes (const NoteList& n, double len)
+{
+    rawShown = n; rawShownLen = len;
+    roll.setNotes (melOut (n), len);
 }
 
 NoteList MelodyHelperEditor::withChords (const NoteList& n) const
@@ -1241,9 +1306,9 @@ NoteList MelodyHelperEditor::withChords (const NoteList& n) const
 void MelodyHelperEditor::restartPreview (bool keepPosition)
 {
     if (playing == -2 || ! analysis.valid) return;
-    if (playing == -1) proc.startPreview (withChords (melody), analysis.lengthBeats, keepPosition);
+    if (playing == -1) proc.startPreview (withChords (melOut (melody)), analysis.lengthBeats, keepPosition);
     else if (playing < (int) variants.size())
-        proc.startPreview (withChords (variants[(size_t) playing].notes), variants[(size_t) playing].lengthBeats, keepPosition);
+        proc.startPreview (withChords (melOut (variants[(size_t) playing].notes)), variants[(size_t) playing].lengthBeats, keepPosition);
 }
 
 bool MelodyHelperEditor::ensureAnalysis()
@@ -1264,7 +1329,7 @@ bool MelodyHelperEditor::ensureAnalysis()
     analysis = a;
     roll.setBarLength (bar);
     proc.setBarLength (bar);
-    roll.setNotes ({}, a.lengthBeats);
+    showNotes ({}, a.lengthBeats);
     barsLabel.setText (juce::String (a.bars) + RU ("\nтакт."), juce::dontSendNotification);
     infoLabel.setText (RU ("Без записанной мелодии · тональность: ") + Analyzer::keyName (a)
                        + RU (" · тактов: ") + juce::String (a.bars), juce::dontSendNotification);
@@ -1460,7 +1525,7 @@ void MelodyHelperEditor::analyse()
     if (k > 0) keyText << RU (" (было ") << Analyzer::keyName (detected) << ")";
     infoLabel.setText (keyText + analysis.summary, juce::dontSendNotification);
     barsLabel.setText (juce::String (bars) + RU ("\nтакт."), juce::dontSendNotification);
-    { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
+    { shown = -1; showNotes (melody, analysis.lengthBeats); }
 
     // аккорды: сохраняем ступени, если длина та же; иначе генерируем заново
     chords = proc.getChords();
@@ -1496,7 +1561,7 @@ void MelodyHelperEditor::changeKey()
 
     chordsChanged();                      // аккорды хранятся ступенями — сами встанут в новую тональность
     if (selected >= 0 && selected < (int) variants.size()) showVariant (selected);
-    else { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
+    else { shown = -1; showNotes (melody, analysis.lengthBeats); }
     infoLabel.setText ((scratchMode ? RU ("Без записанной мелодии · тональность: ") : RU ("Тональность: "))
                            + Analyzer::keyName (analysis) + RU (" · тактов: ") + juce::String (analysis.bars),
                        juce::dontSendNotification);
@@ -1505,6 +1570,18 @@ void MelodyHelperEditor::changeKey()
 }
 
 // «Обновить» участок: новая мелодия только под одним аккордом, остальное не трогаем
+void MelodyHelperEditor::refreshChord (int i)
+{
+    if (i < 0 || i >= (int) chords.size()) return;
+    ensureAnalysis();
+    const auto& mel = selected >= 0 && selected < (int) variants.size() ? variants[(size_t) selected].notes : melody;
+    const auto before = Chords::name (chords[(size_t) i], analysis.keyRoot, analysis.minor);
+    chords[(size_t) i] = Chords::alternative (chords, i, mel, analysis, juce::Random::getSystemRandom().nextInt64());
+    chordsChanged();
+    statusLabel.setText (RU ("Аккорд обновлён: ") + before + " → " + Chords::name (chords[(size_t) i], analysis.keyRoot, analysis.minor),
+                         juce::dontSendNotification);
+}
+
 void MelodyHelperEditor::refreshSegment (int chordIndex)
 {
     if (chordIndex < 0 || chordIndex >= (int) chords.size()) return;
@@ -1656,7 +1733,7 @@ void MelodyHelperEditor::showVariant (int index)
     selected = index;
     shown = index;
     auto& v = variants[(size_t) index];
-    roll.setNotes (v.notes, v.lengthBeats);
+    showNotes (v.notes, v.lengthBeats);
     details.setText (v.kind + ": " + v.title + "\n\n" + v.description
                      + RU ("\n\nОценка: ") + juce::String ((int) std::lround (v.score * 100)) + "%  " + v.why
                      + RU ("\nТехника: ") + v.source
@@ -1737,7 +1814,7 @@ void MelodyHelperEditor::listBoxItemClicked (int listRow, const juce::MouseEvent
         selected = -1;
         shown = -1;
         playing = -1;
-        roll.setNotes (melody, analysis.lengthBeats);
+        showNotes (melody, analysis.lengthBeats);
         details.setText (RU ("Твоя мелодия — как записана (с дорожки FL, голосом или из .mid).\n\n") + analysis.summary);
         restartPreview (false);
         list.repaint();
@@ -1792,7 +1869,7 @@ void MelodyHelperEditor::timerCallback()
         proc.bars.store (0);
         selected = -1;
         analyse();
-        { shown = -1; roll.setNotes (melody, analysis.lengthBeats); }
+        { shown = -1; showNotes (melody, analysis.lengthBeats); }
         statusLabel.setText (proc.voiceMessage, juce::dontSendNotification);
     }
     if (++slowTick % 3 != 0) return;
@@ -1826,7 +1903,7 @@ void MelodyHelperEditor::sendToFL()
         statusLabel.setText (RU ("Сначала «Анализ» или «+ Мелодия», потом выбери вариант"), juce::dontSendNotification);
         return;
     }
-    const NoteList& notes = haveVariant ? variants[(size_t) selected].notes : melody;
+    const NoteList notes = melOut (haveVariant ? variants[(size_t) selected].notes : melody);
     const juce::String title = haveVariant ? variants[(size_t) selected].title : RU ("оригинал");
 
     auto docs = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
@@ -1898,7 +1975,7 @@ void MelodyHelperEditor::sendToFL()
 void MelodyHelperEditor::exportToProject()
 {
     const bool haveVariant = selected >= 0 && selected < (int) variants.size();
-    const auto& mel = haveVariant ? variants[(size_t) selected].notes : melody;
+    const auto mel = melOut (haveVariant ? variants[(size_t) selected].notes : melody);
     const double len = haveVariant ? variants[(size_t) selected].lengthBeats : analysis.lengthBeats;
     if (mel.empty() && chords.empty())
     {

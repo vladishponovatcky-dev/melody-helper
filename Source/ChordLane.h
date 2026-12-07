@@ -14,6 +14,8 @@ public:
     std::function<void (const std::vector<int>&, bool)> onAudition; // включить/выключить звук аккорда
     std::function<void()> onDragging;                              // граница тянется (живое обновление)
     std::function<void (int)> onRefresh;                           // «Обновить» мелодию только в участке аккорда
+    std::function<void (int)> onRefreshChord;                      // «Обновить аккорд» в участке
+    juce::String getTooltip() override;
     bool showRefresh = true;
 
     // Дорожка лежит поверх piano roll: сверху полоса с названиями, границы аккордов — на всю высоту.
@@ -41,8 +43,10 @@ private:
     double beatOf (float x) const { return x / (double) juce::jmax (1, getWidth()) * L; }
     int chordAt (float x) const;
     int boundaryAt (float x) const; // индекс i: граница между i и i+1
-    juce::Rectangle<float> refreshRect (int i) const;
+    // кнопки внизу участка: kind 0 — обновить мелодию, 1 — обновить аккорд; код кнопки = i * 2 + kind
+    juce::Rectangle<float> refreshRect (int i, int kind) const;
     int refreshAt (float x, float y) const;
+    bool hasRefresh (int kind) const { return showRefresh && (kind == 0 ? (bool) onRefresh : (bool) onRefreshChord); }
     int hoverRefresh = -1, pressedRefresh = -1;
     void audition (int index);
     void silence();

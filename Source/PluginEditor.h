@@ -48,6 +48,8 @@ public:
 private:
     MelodyHelperProcessor& proc;
     Theme::LookAndFeel lnf;
+    juce::Image brushedTex { Theme::makeBrushed() };   // шлифованный металл
+    juce::Image bgCache;
 
     juce::Label title, infoLabel, bpmLabel, statusLabel;
     juce::ComboBox sourceBox, genreBox, meterBox, keyBox, octBox;
@@ -61,9 +63,15 @@ private:
     ChordLane chordLane;
     juce::TextButton chordGenBtn, arpBtn, melGenBtn, chordIdeasBtn;
     juce::ComboBox chordStyleBox;          // аккорды: ровно / узором
-    juce::Slider spreadKnob, colourKnob;   // ШИРИНА, ИНТЕРВАЛЫ (РАНДОМ — advSlider)
+    juce::Slider spreadKnob, colourKnob;   // аккорды: ШИРИНА, МЕЛОДИЧНОСТЬ (РАНДОМ — advSlider)
     juce::Label spreadLabel, colourLabel;
+    juce::Slider melKnobs[3];              // мелодия: ШИРИНА, МЕЛОДИЧНОСТЬ, РАНДОМ
+    juce::Label melKnobLabels[3];
     NoteList chordNotes (const ChordList& c, float vel) const;
+    NoteList melOut (const NoteList& n) const;             // мелодия после трёх ручек модуля МЕЛОДИЯ
+    void showNotes (const NoteList& n, double len);        // на piano roll — уже с ручками
+    NoteList rawShown; double rawShownLen = 4.0;
+    void refreshChord (int i);                             // «обновить аккорд» в участке i
     int shown = -1;                        // что сейчас на экране: -1 оригинал, иначе индекс варианта
     void togglePlay();
     juce::ToggleButton chordsToggle;

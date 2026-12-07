@@ -65,17 +65,94 @@ namespace Theme
     inline juce::Font fontCaps (float h) { return fontBold (h).withExtraKerningFactor (0.12f); }
 
     // ---- панели ----
-    inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, float radius = 10.0f)
+    // Текстура шлифованного металла: тонкие горизонтальные риски (белые/чёрные с малой прозрачностью), бесшовная по X
+    inline juce::Image makeBrushed()
+    {
+        const int W = 512, H = 256;
+        juce::Image im (juce::Image::ARGB, W, H, true);
+        juce::Random r (11);
+        const float twoPi = juce::MathConstants<float>::twoPi;
+        for (int y = 0; y < H; ++y)
+        {
+            const float row = r.nextFloat() * 2.0f - 1.0f;
+            float f[3], ph[3], a[3];
+            for (int k = 0; k < 3; ++k) { f[k] = (float) (1 + r.nextInt (24)); ph[k] = r.nextFloat() * twoPi; a[k] = 0.3f + r.nextFloat() * 0.5f; }
+            for (int x = 0; x < W; ++x)
+            {
+                float v = row * 0.8f + (r.nextFloat() - 0.5f) * 0.35f;
+                for (int k = 0; k < 3; ++k) v += a[k] * 0.5f * std::sin (twoPi * f[k] * (float) x / (float) W + ph[k]);
+                const float al = juce::jlimit (0.0f, 0.085f, std::abs (v) * 0.045f);
+                im.setPixelAt (x, y, (v > 0.0f ? juce::Colours::white : juce::Colour (0xff20384c)).withAlpha (al));
+            }
+        }
+        return im;
+    }
+
+    // Винт: хромированная шляпка со шлицем
+    inline void drawScrew (juce::Graphics& g, juce::Point<float> c, float d, float angle)
+    {
+        auto sc = juce::Rectangle<float> (d, d).withCentre (c);
+        g.setColour (juce::Colours::black.withAlpha (0.25f));
+        g.fillEllipse (sc.translated (0.0f, 0.8f).expanded (0.6f));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffffff), sc.getX(), sc.getY(),
+                                                 juce::Colour (0xff7f95a8), sc.getRight(), sc.getBottom(), false));
+        g.fillEllipse (sc);
+        g.setColour (juce::Colour (0xff5a6d7e).withAlpha (0.8f));
+        g.drawEllipse (sc, 0.6f);
+        const float rr = d * 0.34f, dx = rr * std::cos (angle), dy = rr * std::sin (angle);
+        g.setColour (juce::Colour (0xff42546a));
+        g.drawLine (c.x - dx, c.y - dy, c.x + dx, c.y + dy, juce::jmax (1.0f, d * 0.16f));
+        g.setColour (juce::Colours::white.withAlpha (0.6f));
+        g.drawLine (c.x - dx, c.y - dy + 0.7f, c.x + dx, c.y + dy + 0.7f, 0.5f);
+    }
+
+    // Металлическая пластина: выпуклая, с фаской, шлифовкой и винтами по углам
+    inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, float radius = 10.0f, const juce::Image* tex = nullptr, bool screws = true)
     {
         juce::Path p;
         p.addRoundedRectangle (r, radius);
-        // плоская панель: только гравировка (тёмная линия + светлая под ней), как разметка на корпусе
-        juce::ignoreUnused (p);
-        juce::Path q; q.addRoundedRectangle (r.translated (0.0f, 1.0f), radius);
-        g.setColour (juce::Colours::white.withAlpha (0.75f));
-        g.strokePath (q, juce::PathStrokeType (1.0f));
-        g.setColour (juce::Colours::black.withAlpha (0.14f));
-        g.strokePath (p, juce::PathStrokeType (1.0f));
+        juce::DropShadow (juce::Colour (0xff1f3a52).withAlpha (0.32f), 10, { 0, 3 }).drawForPath (g, p);
+        juce::ColourGradient body (juce::Colour (0xfff6fbff), r.getX(), r.getY(), juce::Colour (0xffbcd7ed), r.getX(), r.getBottom(), false);
+        body.addColour (0.42, juce::Colour (0xffe2effa));
+        body.addColour (0.55, juce::Colour (0xffd3e6f6));
+        g.setGradientFill (body);
+        g.fillPath (p);
+        if (tex != nullptr && tex->isValid())
+        {
+            g.saveState();
+            g.reduceClipRegion (p);
+            g.setTiledImageFill (*tex, (int) r.getX() * 3, (int) r.getY() * 7, 1.0f);
+            g.fillRect (r);
+            g.restoreState();
+        }
+        // блик по диагонали — металл отражает свет
+        {
+            g.saveState();
+            g.reduceClipRegion (p);
+            juce::ColourGradient sheen (juce::Colours::white.withAlpha (0.0f), r.getX(), r.getY(),
+                                        juce::Colours::white.withAlpha (0.0f), r.getRight(), r.getBottom(), false);
+            sheen.addColour (0.30, juce::Colours::white.withAlpha (0.0f));
+            sheen.addColour (0.40, juce::Colours::white.withAlpha (0.28f));
+            sheen.addColour (0.52, juce::Colours::white.withAlpha (0.0f));
+            g.setGradientFill (sheen);
+            g.fillRect (r);
+            g.restoreState();
+        }
+        // фаска: светлая сверху-слева, тёмная снизу-справа
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.95f), r.getX(), r.getY(),
+                                                 juce::Colour (0xff4f6d86).withAlpha (0.55f), r.getRight(), r.getBottom(), false));
+        g.strokePath (p, juce::PathStrokeType (1.4f));
+        juce::Path inner; inner.addRoundedRectangle (r.reduced (2.0f), juce::jmax (1.0f, radius - 2.0f));
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.strokePath (inner, juce::PathStrokeType (0.8f));
+        if (screws && r.getWidth() > 60.0f && r.getHeight() > 60.0f)
+        {
+            const float o = 6.5f;
+            const float ang[] = { 0.6f, 2.1f, 1.2f, 2.7f };
+            const juce::Point<float> pts[] = { { r.getX() + o, r.getY() + o }, { r.getRight() - o, r.getY() + o },
+                                               { r.getX() + o, r.getBottom() - o }, { r.getRight() - o, r.getBottom() - o } };
+            for (int i = 0; i < 4; ++i) drawScrew (g, pts[i], 6.5f, ang[i]);
+        }
     }
 
     // ---- украшения корпуса ----
@@ -134,11 +211,11 @@ namespace Theme
     }
 
     // Модуль: карточка + заголовок с «питанием» и названием цветом модуля
-    inline void drawModule (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& title, juce::Colour c)
+    inline void drawModule (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& title, juce::Colour c, const juce::Image* tex = nullptr)
     {
         auto r = ri.toFloat();
-        drawCard (g, r);
-        auto head = r.removeFromTop (30.0f).reduced (10.0f, 0.0f);
+        drawCard (g, r, 10.0f, tex);
+        auto head = r.removeFromTop (30.0f).reduced (14.0f, 0.0f);
         // светодиод
         auto led = head.removeFromLeft (10.0f).withSizeKeepingCentre (7.0f, 7.0f);
         juce::Path lp; lp.addEllipse (led.expanded (2.0f));
@@ -324,11 +401,20 @@ namespace Theme
             else
             {
                 // светлая клавиша, как на корпусе
-                const auto top = down ? juce::Colour (0xffc9dbea) : (over ? juce::Colour (0xffffffff) : juce::Colour (0xfff7fbff));
-                const auto bot = down ? juce::Colour (0xffdbe8f3) : (over ? juce::Colour (0xffe4eef7) : juce::Colour (0xffd8e6f2));
-                if (! down) juce::DropShadow (juce::Colours::black.withAlpha (0.22f), 5, { 0, 2 }).drawForPath (g, p);
-                g.setGradientFill (juce::ColourGradient (top, r.getX(), r.getY(), bot, r.getX(), r.getBottom(), false));
+                // шлифованный алюминий: светлый верх, тёмная полоса посередине, отражение снизу
+                const auto top = down ? juce::Colour (0xffc9dbea) : (over ? juce::Colour (0xffffffff) : juce::Colour (0xfffafdff));
+                const auto bot = down ? juce::Colour (0xffdbe8f3) : (over ? juce::Colour (0xffeaf3fa) : juce::Colour (0xffe3eef8));
+                if (! down) juce::DropShadow (juce::Colours::black.withAlpha (0.25f), 5, { 0, 2 }).drawForPath (g, p);
+                juce::ColourGradient mg (top, r.getX(), r.getY(), bot, r.getX(), r.getBottom(), false);
+                mg.addColour (0.46, down ? juce::Colour (0xffbfd3e4) : juce::Colour (0xffe1ecf6));
+                mg.addColour (0.54, down ? juce::Colour (0xffb3c9dc) : juce::Colour (0xffc9dbea));
+                g.setGradientFill (mg);
                 g.fillPath (p);
+                g.saveState();
+                g.reduceClipRegion (p);
+                g.setColour (juce::Colours::white.withAlpha (0.18f));
+                for (float yy = r.getY() + 2.0f; yy < r.getBottom(); yy += 2.0f) g.fillRect (r.getX(), yy, r.getWidth(), 0.5f);
+                g.restoreState();
                 g.setColour (juce::Colours::white.withAlpha (down ? 0.2f : 0.95f));
                 g.drawLine (r.getX() + rad, r.getY() + 1.0f, r.getRight() - rad, r.getY() + 1.0f, 1.0f);
                 g.setColour (juce::Colour (0xff8ea6bc));

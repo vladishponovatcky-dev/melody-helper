@@ -40,6 +40,7 @@ struct Chord
     int type = 0;        // 0 трезвучие, 1 септаккорд, 2 sus2, 3 sus4, 4 add9
     double start = 0.0;  // в четвертях
     double length = 4.0;
+    int var = 0;         // вариант рисунка (меняется кнопкой «обновить аккорд»)
 };
 
 using ChordList = std::vector<Chord>;

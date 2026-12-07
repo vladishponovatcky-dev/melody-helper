@@ -612,8 +612,12 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("octaves", octaves.load());
     xml.setAttribute ("chordsInPreview", chordsInPreview.load());
     xml.setAttribute ("chordStyle", chordStyle.load());
-    xml.setAttribute ("chordSpread", (double) chordSpread.load());
-    xml.setAttribute ("chordColour", (double) chordColour.load());
+    xml.setAttribute ("chordWidth", (double) chordWidth.load());
+    xml.setAttribute ("chordMelodic", (double) chordMelodic.load());
+    xml.setAttribute ("chordRandom", (double) chordRandom.load());
+    xml.setAttribute ("melWidth", (double) melWidth.load());
+    xml.setAttribute ("melMelodic", (double) melMelodic.load());
+    xml.setAttribute ("melRandom", (double) melRandom.load());
     xml.setAttribute ("adventurous", (double) adventurous.load());
     xml.setAttribute ("soundsVersion", 5);
     xml.setAttribute ("melodyOn", melodyOn.load());
@@ -630,6 +634,7 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
         e->setAttribute ("t", c.type);
         e->setAttribute ("s", c.start);
         e->setAttribute ("l", c.length);
+        e->setAttribute ("v", c.var);
     }
     for (auto& n : getCapturedNotes())
     {
@@ -664,8 +669,15 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         keyChoice.store (xml->getIntAttribute ("key", 0));
         octaves.store (xml->getIntAttribute ("octaves", 0));
         chordsInPreview.store (xml->getBoolAttribute ("chordsInPreview", true));
-        chordSpread.store ((float) juce::jlimit (0.0, 1.0, xml->getDoubleAttribute ("chordSpread", 0.0)));
-        chordColour.store ((float) juce::jlimit (0.0, 1.0, xml->getDoubleAttribute ("chordColour", 0.0)));
+        auto knob = [&xml] (const char* id) { return (float) juce::jlimit (0.0, 1.0, xml->getDoubleAttribute (id, 0.0)); };
+        // 0.15: chordSpread (октавы) + chordColour (интервалы) → в 0.16 одна ручка ШИРИНА
+        chordWidth.store (xml->hasAttribute ("chordWidth") ? knob ("chordWidth")
+                                                            : juce::jmax (knob ("chordSpread"), knob ("chordColour")));
+        chordMelodic.store (knob ("chordMelodic"));
+        chordRandom.store (knob ("chordRandom"));
+        melWidth.store (knob ("melWidth"));
+        melMelodic.store (knob ("melMelodic"));
+        melRandom.store (knob ("melRandom"));
         chordStyle.store (juce::jlimit (0, Chords::styleNames().size() - 1, xml->getIntAttribute ("chordStyle", 0)));
         adventurous.store ((float) xml->getDoubleAttribute ("adventurous", 0.3));
         // звуки поменялись в 0.5 — старые номера не переносим
@@ -679,7 +691,8 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         *volume = (float) xml->getDoubleAttribute ("volume", 0.0);
         ChordList cl;
         for (auto* e : xml->getChildWithTagNameIterator ("chord"))
-            cl.push_back ({ e->getIntAttribute ("d"), e->getIntAttribute ("t"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l") });
+            cl.push_back ({ e->getIntAttribute ("d"), e->getIntAttribute ("t"), e->getDoubleAttribute ("s"), e->getDoubleAttribute ("l"),
+                            e->getIntAttribute ("v") });
         setChords (cl);
         NoteList notes;
         for (auto* e : xml->getChildWithTagNameIterator ("n"))
@@ -779,7 +792,7 @@ void MelodyHelperProcessor::writeSession (juce::XmlElement& xml) const
         {
             auto* ce = ve->createNewChildElement ("chord");
             ce->setAttribute ("d", c.degree); ce->setAttribute ("t", c.type);
-            ce->setAttribute ("s", c.start); ce->setAttribute ("l", c.length);
+            ce->setAttribute ("s", c.start); ce->setAttribute ("l", c.length); ce->setAttribute ("v", c.var);
         }
     }
 }
@@ -828,7 +841,7 @@ void MelodyHelperProcessor::readSession (const juce::XmlElement& xml)
                 v.mood = ve->getIntAttribute ("mood", -1);
                 for (auto* ce : ve->getChildWithTagNameIterator ("chord"))
                     v.chords.push_back ({ ce->getIntAttribute ("d"), ce->getIntAttribute ("t"),
-                                         ce->getDoubleAttribute ("s"), ce->getDoubleAttribute ("l", 4.0) });
+                                         ce->getDoubleAttribute ("s"), ce->getDoubleAttribute ("l", 4.0), ce->getIntAttribute ("v") });
                 s.variants.push_back (std::move (v));
             }
             if (s.selected >= (int) s.variants.size()) s.selected = -1;

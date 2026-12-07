@@ -97,8 +97,9 @@ public:
     std::atomic<int> drumKit { 0 };
     std::atomic<int> drumMask { 0xF };       // биты: 1 кик, 2 снейр, 4 клэп, 8 хэты
     std::atomic<int> chordStyle { 0 };
-    std::atomic<float> chordSpread { 0.0f };   // ШИРИНА: растяжка аккорда по октавам 0..1
-    std::atomic<float> chordColour { 0.0f };   // ИНТЕРВАЛЫ: добавочные интервалы 0..1       // как играть аккорды: 0 ровно, 1.. узоры (Chords::styleNames)
+    // ручки аккордов и мелодии 0..1: ШИРИНА (ноты и октавы), МЕЛОДИЧНОСТЬ (распад на мелодию), РАНДОМ (убрать/добавить в промежутках)
+    std::atomic<float> chordWidth { 0.0f }, chordMelodic { 0.0f }, chordRandom { 0.0f };
+    std::atomic<float> melWidth { 0.0f }, melMelodic { 0.0f }, melRandom { 0.0f };
     std::atomic<int> drumStyle { 0 };        // семейство жанра 0..5 (+ особые)
     std::atomic<float> drumLevel { 0.8f };
     juce::AudioParameterFloat* volume = nullptr; // громкость, дБ

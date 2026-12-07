@@ -23,27 +23,36 @@ int ChordLane::boundaryAt (float x) const
     return -1;
 }
 
-juce::Rectangle<float> ChordLane::refreshRect (int i) const
+juce::Rectangle<float> ChordLane::refreshRect (int i, int kind) const
 {
     if (i < 0 || i >= (int) chords.size()) return {};
     const auto& c = chords[(size_t) i];
     const float d = 22.0f;
-    const float cx = xOf (c.start + c.length * 0.5);
+    float cx = xOf (c.start + c.length * 0.5);
+    if (hasRefresh (0) && hasRefresh (1)) cx += kind == 0 ? -13.0f : 13.0f;   // две кнопки рядом
     return { cx - d * 0.5f, (float) getHeight() - d - 6.0f, d, d };
 }
 
 int ChordLane::refreshAt (float x, float y) const
 {
-    if (! showRefresh || ! onRefresh) return -1;
     for (int i = 0; i < (int) chords.size(); ++i)
-        if (refreshRect (i).expanded (2.0f).contains (x, y)) return i;
+        for (int k = 0; k < 2; ++k)
+            if (hasRefresh (k) && xOf (chords[(size_t) i].length) > (hasRefresh (0) && hasRefresh (1) ? 56.0f : 30.0f)
+                && refreshRect (i, k).expanded (1.0f).contains (x, y)) return i * 2 + k;
     return -1;
 }
 
-// Круглая кнопка «Обновить»: голубой круг с тенью-полумесяцем и две белые стрелки по кругу
-static void drawRefreshButton (juce::Graphics& g, juce::Rectangle<float> r, bool hover, bool down)
+juce::String ChordLane::getTooltip()
 {
-    const auto base = Theme::chordCol;
+    if (hoverRefresh >= 0)
+        return juce::String::fromUTF8 (hoverRefresh % 2 == 0 ? "Обновить мелодию в этом участке"
+                                                             : "Обновить аккорд: другой аккорд в этом участке, под мелодию и соседей");
+    return SettableTooltipClient::getTooltip();
+}
+
+// Круглая кнопка «Обновить»: голубой круг с тенью-полумесяцем и две белые стрелки по кругу
+static void drawRefreshButton (juce::Graphics& g, juce::Rectangle<float> r, bool hover, bool down, juce::Colour base)
+{
     const float alpha = hover ? 1.0f : 0.78f;
     auto body = down ? r.reduced (1.0f) : r;
     g.setColour (base.darker (0.35f).withAlpha (alpha));                 // «бок» (тёмный полумесяц слева)
@@ -127,10 +136,13 @@ void ChordLane::paint (juce::Graphics& g)
     // линия под полосой названий
     g.setColour (Theme::text.withAlpha (0.08f));
     g.fillRect (0.0f, bh - 0.5f, r.getWidth(), 1.0f);
-    if (showRefresh && onRefresh)
-        for (int i = 0; i < (int) chords.size(); ++i)
-            if (xOf (chords[(size_t) i].length) > 30.0f)
-                drawRefreshButton (g, refreshRect (i), i == hoverRefresh, i == pressedRefresh);
+    // голубая — обновить мелодию, оранжевая — обновить аккорд
+    const bool both = hasRefresh (0) && hasRefresh (1);
+    for (int i = 0; i < (int) chords.size(); ++i)
+        for (int k = 0; k < 2; ++k)
+            if (hasRefresh (k) && xOf (chords[(size_t) i].length) > (both ? 56.0f : 30.0f))
+                drawRefreshButton (g, refreshRect (i, k), i * 2 + k == hoverRefresh, i * 2 + k == pressedRefresh,
+                                   k == 0 ? juce::Colour (0xff3d9be0) : Theme::accent);
 }
 
 void ChordLane::mouseMove (const juce::MouseEvent& e)
@@ -182,10 +194,14 @@ void ChordLane::mouseUp (const juce::MouseEvent& e)
 {
     if (pressedRefresh >= 0)
     {
-        const int i = pressedRefresh;
+        const int code = pressedRefresh;
         pressedRefresh = -1;
         repaint();
-        if (refreshAt ((float) e.position.x, (float) e.position.y) == i && onRefresh) onRefresh (i);
+        if (refreshAt ((float) e.position.x, (float) e.position.y) == code)
+        {
+            if (code % 2 == 0 && onRefresh) onRefresh (code / 2);
+            if (code % 2 == 1 && onRefreshChord) onRefreshChord (code / 2);
+        }
         return;
     }
     if (dragBoundary >= 0)
