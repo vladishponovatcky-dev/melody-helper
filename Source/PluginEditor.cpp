@@ -143,7 +143,7 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     title.setText ("Melody Helper", juce::dontSendNotification);
     setupLabel (title, 18.0f, textCol);
     title.setFont (Theme::fontBold (18.0f));
-    versionLabel.setText ("0.17", juce::dontSendNotification);
+    versionLabel.setText ("0.18", juce::dontSendNotification);
     setupLabel (versionLabel, 11.0f, dim);
     versionLabel.setFont (Theme::fontMed (11.0f));
     for (auto* l : { &variantsTitle, &rollTitle, &detailsTitle })
@@ -530,6 +530,35 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     chordsToggle.setToggleState (proc.chordsInPreview.load(), juce::dontSendNotification);
     chordsToggle.onClick = [this] { proc.chordsInPreview.store (chordsToggle.getToggleState()); restartPreview (true); };
     addAndMakeVisible (chordsToggle);
+    // кнопки питания в шапках модулей: нажал — часть молчит, пока не нажмёшь снова (сами никогда не включаются)
+    voicePower.setButtonText (RU ("Вкл"));
+    voicePower.setToggleState (proc.voiceOn.load(), juce::dontSendNotification);
+    voicePower.setTooltip (RU ("Питание ГОЛОСА: выключено — запись голоса не включается, пока не нажмёшь снова"));
+    voicePower.onClick = [this]
+    {
+        proc.voiceOn.store (voicePower.getToggleState());
+        if (! voicePower.getToggleState() && (proc.getVoiceState() == MelodyHelperProcessor::VoiceRecording || proc.getVoiceState() == MelodyHelperProcessor::VoiceWaiting)) proc.voiceStop();
+        recBtn.setEnabled (voicePower.getToggleState());
+        updateVoiceUi();
+    };
+    outPower.setButtonText (RU ("Вкл"));
+    outPower.setToggleState (proc.outputOn.load(), juce::dontSendNotification);
+    outPower.setTooltip (RU ("Питание ВЫХОДА: выключено — из плагина не идёт никакого звука, пока не нажмёшь снова"));
+    outPower.onClick = [this] { proc.outputOn.store (outPower.getToggleState()); };
+    for (auto* t : { &voicePower, &outPower, &chordsToggle, &melodyToggle, &drumsToggle })
+    {
+        Theme::setStyle (*t, "power");
+        addAndMakeVisible (*t);
+    }
+    chordsToggle.setTooltip (RU ("Питание АККОРДОВ: выключено — аккорды не звучат, пока не нажмёшь снова (выбор вариантов их не включает)"));
+    melodyToggle.setTooltip (RU ("Питание МЕЛОДИИ: выключено — мелодия не звучит, пока не нажмёшь снова"));
+    drumsToggle.setTooltip (RU ("Питание УДАРНЫХ: выключено — бит не звучит, пока не нажмёшь снова"));
+    recBtn.setEnabled (proc.voiceOn.load());
+    keyNowLabel.setFont (Theme::fontMed (12.5f));
+    keyNowLabel.setJustificationType (juce::Justification::centredLeft);
+    keyNowLabel.setMinimumHorizontalScale (0.75f);
+    keyNowLabel.setTooltip (RU ("Агент тональности: слушает ноты на экране (или записанные с дорожки) и говорит, в какой тональности они звучат"));
+    addAndMakeVisible (keyNowLabel);
     advSlider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     advSlider.setTooltip (RU ("Рандом: случайно удлиняет или укорачивает ноты аккорда — ничего не убирает и не добавляет"));
     for (auto* k : { &spreadKnob, &colourKnob })
@@ -649,8 +678,12 @@ MelodyHelperEditor::MelodyHelperEditor (MelodyHelperProcessor& p) : AudioProcess
     Theme::setColour (sendBtn, Theme::chordCol);
     Theme::setStyle (chordGenBtn, "primary");
     Theme::setColour (chordGenBtn, Theme::chordCol);
-    for (auto* t : { &melodyToggle, &drumsToggle }) Theme::setColour (*t, Theme::soundCol);
+    Theme::setColour (melodyToggle, Theme::ideasCol);
+    Theme::setColour (drumsToggle, Theme::soundCol);
     Theme::setColour (chordsToggle, Theme::chordCol);
+    Theme::setColour (voicePower, Theme::voiceCol);
+    Theme::setColour (outPower, Theme::soundCol);
+    keyNowLabel.setColour (juce::Label::textColourId, Theme::ink);
     for (auto* b : std::initializer_list<juce::Component*> { &keyBox, &meterBox, &octBox }) Theme::setColour (*b, Theme::harmonyCol);
     for (auto* b : std::initializer_list<juce::Component*> { &melSoundBox, &chordSoundBox, &kitBox }) Theme::setColour (*b, Theme::soundCol);
     Theme::setColour (origBtn, Theme::accent);
@@ -856,7 +889,7 @@ void MelodyHelperEditor::paint (juce::Graphics& g)
     }
 
 
-    for (auto& m : modules) Theme::drawModule (g, m.r, m.title, m.c, &brushedTex, m.arrows);
+    for (auto& m : modules) Theme::drawModule (g, m.r, m.title, m.c, &brushedTex, m.arrows, m.led);
     for (auto* c : { &listCard, &rollCard, &detailsCard })
         if (! c->isEmpty()) Theme::drawCard (g, c->toFloat(), 10.0f, &brushedTex);
     // сетки точек в свободных местах модулей
@@ -976,12 +1009,17 @@ void MelodyHelperEditor::resized()
         modules.push_back ({ mr, t, c });
         return mr.withTrimmedTop (30).reduced (pad, 6).withTrimmedBottom (4);
     };
-    // ряд «Вкл + звук + окно синта»
-    auto soundRow = [&] (juce::Rectangle<int>& c, juce::ToggleButton& t, juce::ComboBox& b, juce::Button* win)
+    // кнопка питания — слева в шапке модуля
+    auto power = [&] (juce::ToggleButton& t)
+    {
+        modules.back().led = 2;
+        const auto mr = modules.back().r;
+        t.setBounds (mr.getX() + 13, mr.getY() + 4, 22, 22);
+    };
+    // ряд «звук + окно синта»
+    auto soundRow = [&] (juce::Rectangle<int>& c, juce::ToggleButton&, juce::ComboBox& b, juce::Button* win)
     {
         auto rr = c.removeFromTop (26);
-        t.setBounds (rr.removeFromLeft (62));
-        rr.removeFromLeft (2);
         if (win != nullptr) { win->setBounds (rr.removeFromRight (28)); rr.removeFromRight (4); }
         b.setBounds (rr);
         c.removeFromTop (6);
@@ -989,6 +1027,7 @@ void MelodyHelperEditor::resized()
     // ГОЛОС
     {
         auto c = addModule (wVoice, RU ("ГОЛОС"), Theme::voiceCol);
+        power (voicePower);
         auto top = c.removeFromTop (78);
         recBtn.setBounds (top.removeFromLeft (64).withSizeKeepingCentre (60, 60));
         top.removeFromLeft (8);
@@ -1012,6 +1051,8 @@ void MelodyHelperEditor::resized()
     // ГАРМОНИЯ: тональность, размер, октавы, BPM; внизу «Анализ» и «Очистить»
     {
         auto c = addModule (wHarm, RU ("ГАРМОНИЯ"), Theme::harmonyCol);
+        modules.back().led = 0;   // у гармонии нет питания — только надпись
+        modules.back().arrows = false;
         keyBox.setBounds (c.removeFromTop (28));
         c.removeFromTop (5);
         meterBox.setBounds (c.removeFromTop (28));
@@ -1023,12 +1064,14 @@ void MelodyHelperEditor::resized()
         btns.removeFromLeft (6);
         clearBtn.setBounds (btns);
         c.removeFromBottom (4);
+        keyNowLabel.setBounds (c.removeFromTop (20));
         bpmLabel.setBounds (c);
     }
     // АККОРДЫ: генерация, идеи, звук, как играть, ручки ШИРИНА / МЕЛОДИЧНОСТЬ / РАНДОМ
     {
         auto c = addModule (wChord, RU ("АККОРДЫ"), Theme::chordCol);
         modules.back().arrows = false;
+        power (chordsToggle);
         chordOctave.setBounds (modules.back().r.getRight() - 16 - 72, modules.back().r.getY() + 5, 72, 20);
         auto r1 = c.removeFromTop (28);
         chordIdeasBtn.setBounds (r1.removeFromRight (juce::jmin (84, r1.getWidth() / 2)));
@@ -1054,13 +1097,13 @@ void MelodyHelperEditor::resized()
     {
         auto c = addModule (wMel, RU ("МЕЛОДИЯ"), Theme::ideasCol);
         modules.back().arrows = false;
+        power (melodyToggle);
         melOctave.setBounds (modules.back().r.getRight() - 16 - 72, modules.back().r.getY() + 5, 72, 20);
         auto r1 = c.removeFromTop (26);
         melWinBtn.setBounds (r1.removeFromRight (28));
-        melodyToggle.setBounds (r1);
-        c.removeFromTop (6);
-        melSoundBox.setBounds (c.removeFromTop (26));
-        c.removeFromTop (6);
+        r1.removeFromRight (4);
+        melSoundBox.setBounds (r1);
+        c.removeFromTop (10);
         auto r2 = c.removeFromTop (28);
         melGenBtn.setBounds (r2.removeFromLeft (r2.getWidth() / 2 - 3));
         r2.removeFromLeft (6);
@@ -1078,8 +1121,7 @@ void MelodyHelperEditor::resized()
     // УДАРНЫЕ: набор, части, уровень
     {
         auto c = addModule (wDrum, RU ("УДАРНЫЕ"), Theme::soundCol);
-        drumsToggle.setBounds (c.removeFromTop (26));
-        c.removeFromTop (6);
+        power (drumsToggle);
         kitBox.setBounds (c.removeFromTop (26));
         c.removeFromTop (6);
         for (int rr = 0; rr < 2; ++rr)
@@ -1097,6 +1139,7 @@ void MelodyHelperEditor::resized()
     // ВЫХОД: общая громкость
     {
         auto c = addModule (0, RU ("ВЫХОД"), Theme::soundCol);
+        power (outPower);
         volLabel.setBounds (c.removeFromBottom (14));
         volLabel.setText (RU ("ГРОМК."), juce::dontSendNotification);
         volLabel.setFont (Theme::fontCaps (10.0f));
@@ -1352,6 +1395,7 @@ void MelodyHelperEditor::showNotes (const NoteList& n, double len)
 {
     rawShown = n; rawShownLen = len;
     roll.setNotes (melOut (n), len);
+    updateKeyNow();
 }
 
 NoteList MelodyHelperEditor::withChords (const NoteList& n) const
@@ -1899,8 +1943,32 @@ void MelodyHelperEditor::activateVariant (int index)
     playSelected();
 }
 
+// Агент тональности: что сейчас на экране (с ручками и октавой), а если пусто — что записано с дорожки
+void MelodyHelperEditor::updateKeyNow()
+{
+    NoteList notes = melOut (rawShown);
+    if (notes.empty()) notes = proc.getCapturedNotes();
+    if (notes.empty())
+    {
+        keyNowLabel.setText (RU ("Тональность мелодии: нот пока нет"), juce::dontSendNotification);
+        keyNowLabel.setColour (juce::Label::textColourId, Theme::inkDim);
+        return;
+    }
+    const auto k = Analyzer::detectKey (notes);
+    Analysis tmp; Analyzer::setKey (tmp, k.root, k.minor);
+    juce::String t = RU ("Звучит в: ") + Analyzer::keyName (tmp);
+    if (k.confidence >= 0.7f) t << RU (" (уверенно)");
+    else if (k.confidence >= 0.4f) t << RU (" (скорее всего)");
+    else t << RU (" (нот мало, неточно)");
+    if (analysis.valid && (k.root != analysis.keyRoot || k.minor != analysis.minor))
+        t << RU (" · выбрано ") << Analyzer::keyName (analysis);
+    keyNowLabel.setText (t, juce::dontSendNotification);
+    keyNowLabel.setColour (juce::Label::textColourId, Theme::ink);
+}
+
 void MelodyHelperEditor::timerCallback()
 {
+    if (++keyNowTick >= 8) { keyNowTick = 0; updateKeyNow(); }   // ~2 раза в секунду
     if (proc.sessionLoads.load() != lastSessionLoads)   // FL загрузил проект/пресет, пока окно открыто
     {
         lastSessionLoads = proc.sessionLoads.load();

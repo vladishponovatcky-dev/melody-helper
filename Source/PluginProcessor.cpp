@@ -33,6 +33,7 @@ MelodyHelperProcessor::~MelodyHelperProcessor()
 // ================= Голос → MIDI =================
 void MelodyHelperProcessor::voiceStart()
 {
+    if (! voiceOn.load()) { voiceMessage = juce::String::fromUTF8 ("Голос выключен кнопкой питания в шапке ГОЛОС"); return; }
     const int src = source.load();
     if (src == 1)
     {
@@ -251,7 +252,7 @@ void MelodyHelperProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     for (auto* sv : { &melPartGain, &chordPartGain, &silenceGain }) sv->reset (sampleRate, 0.03);
     melPartGain.setCurrentAndTargetValue (melodyOn.load() ? 1.0f : 0.0f);
     chordPartGain.setCurrentAndTargetValue (chordsInPreview.load() ? 1.0f : 0.0f);
-    silenceGain.setCurrentAndTargetValue (silenced.load() ? 0.0f : 1.0f);
+    silenceGain.setCurrentAndTargetValue (silenced.load() || ! outputOn.load() ? 0.0f : 1.0f);
     melSlot.prepare (sampleRate, juce::jmax (samplesPerBlock, 512));
     chordSlot.prepare (sampleRate, juce::jmax (samplesPerBlock, 512));
     gainSmooth.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
@@ -449,7 +450,7 @@ void MelodyHelperProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     }
 
     gainSmooth.setTargetValue (juce::Decibels::decibelsToGain (volume->get(), -40.0f));
-    silenceGain.setTargetValue (silenced.load() ? 0.0f : 1.0f);
+    silenceGain.setTargetValue (silenced.load() || ! outputOn.load() ? 0.0f : 1.0f);
     for (int i = 0; i < numSamples; ++i)
     {
         const float gn = gainSmooth.getNextValue() * silenceGain.getNextValue();
@@ -673,6 +674,8 @@ void MelodyHelperProcessor::getStateInformation (juce::MemoryBlock& dest)
     xml.setAttribute ("melMelodic", (double) melMelodic.load());
     xml.setAttribute ("melRandom", (double) melRandom.load());
     xml.setAttribute ("melOctave", melOctave.load());
+    xml.setAttribute ("outputOn", outputOn.load());
+    xml.setAttribute ("voiceOn", voiceOn.load());
     xml.setAttribute ("chordOctave", chordOctave.load());
     xml.setAttribute ("adventurous", (double) adventurous.load());
     xml.setAttribute ("soundsVersion", 5);
@@ -735,6 +738,8 @@ void MelodyHelperProcessor::setStateInformation (const void* data, int size)
         melMelodic.store (knob ("melMelodic"));
         melRandom.store (knob ("melRandom"));
         melOctave.store (juce::jlimit (-3, 3, xml->getIntAttribute ("melOctave", 0)));
+        outputOn.store (xml->getBoolAttribute ("outputOn", true));
+        voiceOn.store (xml->getBoolAttribute ("voiceOn", true));
         chordOctave.store (juce::jlimit (-3, 3, xml->getIntAttribute ("chordOctave", 0)));
         chordStyle.store (juce::jlimit (0, Chords::styleNames().size() - 1, xml->getIntAttribute ("chordStyle", 0)));
         adventurous.store ((float) xml->getDoubleAttribute ("adventurous", 0.3));

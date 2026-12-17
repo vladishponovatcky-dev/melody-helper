@@ -211,11 +211,15 @@ namespace Theme
     }
 
     // Модуль: карточка + заголовок с «питанием» и названием цветом модуля
-    inline void drawModule (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& title, juce::Colour c, const juce::Image* tex = nullptr, bool arrows = true)
+    // led: 1 — светодиод, 0 — ничего (только надпись), 2 — место под кнопку питания (рисует сама кнопка)
+    inline void drawModule (juce::Graphics& g, juce::Rectangle<int> ri, const juce::String& title, juce::Colour c, const juce::Image* tex = nullptr, bool arrows = true, int ledMode = 1)
     {
         auto r = ri.toFloat();
         drawCard (g, r, 10.0f, tex);
         auto head = r.removeFromTop (30.0f).reduced (14.0f, 0.0f);
+        if (ledMode == 2) head.removeFromLeft (26.0f);   // место под кнопку питания
+        if (ledMode == 1)
+        {
         // светодиод
         auto led = head.removeFromLeft (10.0f).withSizeKeepingCentre (7.0f, 7.0f);
         juce::Path lp; lp.addEllipse (led.expanded (2.0f));
@@ -225,6 +229,7 @@ namespace Theme
         g.setColour (juce::Colours::white.withAlpha (0.6f));
         g.fillEllipse (led.reduced (2.2f).translated (-0.6f, -0.6f));
         head.removeFromLeft (8.0f);
+        }
         g.setColour (ink);
         g.setFont (fontCaps (12.0f));
         g.drawText (title.toUpperCase(), head, juce::Justification::centredLeft, false);
@@ -491,6 +496,25 @@ namespace Theme
             auto r = b.getLocalBounds().toFloat();
             const auto c = colourOf (b, accent);
             const bool on = b.getToggleState();
+            if (b.getProperties()["style"].toString() == "power")
+            {
+                // кнопка питания в шапке модуля: светится цветом модуля, когда включено
+                auto pr = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), r.getHeight()), juce::jmin (r.getWidth(), r.getHeight())).reduced (1.0f);
+                juce::Path cp; cp.addEllipse (pr);
+                juce::DropShadow (juce::Colours::black.withAlpha (0.28f), 4, { 0, 1 }).drawForPath (g, cp);
+                g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffbfdff), pr.getX(), pr.getY(), juce::Colour (0xffb9cde0), pr.getX(), pr.getBottom(), false));
+                g.fillEllipse (pr);
+                g.setColour (juce::Colour (0xff7f97ad));
+                g.drawEllipse (pr, 0.8f);
+                if (on)
+                {
+                    juce::Path gp; gp.addEllipse (pr.reduced (3.0f));
+                    juce::DropShadow (c.withAlpha (0.55f), 8, {}).drawForPath (g, gp);
+                }
+                if (over) { g.setColour (juce::Colours::white.withAlpha (0.25f)); g.fillEllipse (pr); }
+                drawPower (g, pr.reduced (2.5f), c, on);
+                return;
+            }
             if (b.getProperties()["style"].toString() == "chip")
             {
                 auto cr = r.reduced (1.5f, 1.0f);

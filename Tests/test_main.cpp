@@ -306,6 +306,35 @@ int main()
         std::cout << "Аккорды выкл: " << on << " → " << off << "; Стоп: " << again << " → " << stopped << " (ноты дорожки " << viaTrack << "), Play снова " << back << "\n";
         if (on < 0.05f || off > 1e-4f || stopped > 1e-4f || viaTrack > 1e-4f || back < 0.05f) return 1;
     }
+    // 0.18: агент тональности и кнопки питания ВЫХОД / ГОЛОС
+    {
+        NoteList cMaj, aMin;
+        const int up[] = { 60, 62, 64, 65, 67, 69, 71, 72, 67, 64, 60 };
+        for (int i = 0; i < 11; ++i) cMaj.push_back ({ up[i], i * 0.5, 0.5, 0.8f });
+        const int am[] = { 57, 60, 64, 62, 60, 59, 57, 64, 65, 64, 60, 57 };
+        for (int i = 0; i < 12; ++i) aMin.push_back ({ am[i], i * 0.5, i == 11 ? 2.0 : 0.5, 0.8f });
+        const auto k1 = Analyzer::detectKey (cMaj), k2 = Analyzer::detectKey (aMin), k0 = Analyzer::detectKey ({ { 60, 0, 1, 0.8f } });
+        std::cout << "Агент тональности: C мажор " << (k1.root == 0 && ! k1.minor) << " (" << k1.confidence << "), A минор "
+                  << (k2.root == 9 && k2.minor) << " (" << k2.confidence << "), одна нота уверенность " << k0.confidence << "\n";
+        if (k1.root != 0 || k1.minor || k2.root != 9 || ! k2.minor || k0.confidence >= k1.confidence) return 1;
+
+        MelodyHelperProcessor q;
+        q.setRateAndBufferSizeDetails (48000, 512);
+        q.prepareToPlay (48000, 512);
+        q.outputOn.store (false);
+        q.startPreview ({ { 60, 0, 8, 0.9f } }, 8);
+        float pk = 0;
+        for (int b = 0; b < 20; ++b) { juce::MidiBuffer m; q.processBlock (buf, m); if (b > 4) pk = std::max (pk, buf.getMagnitude (0, 512)); }
+        q.outputOn.store (true);
+        q.startPreview ({ { 60, 0, 8, 0.9f } }, 8);
+        float pk2 = 0;
+        for (int b = 0; b < 20; ++b) { juce::MidiBuffer m; q.processBlock (buf, m); if (b > 4) pk2 = std::max (pk2, buf.getMagnitude (0, 512)); }
+        q.voiceOn.store (false);
+        q.voiceStart();
+        const bool voiceBlocked = q.getVoiceState() == MelodyHelperProcessor::VoiceIdle;
+        std::cout << "Питание: ВЫХОД выкл " << pk << ", вкл " << pk2 << "; ГОЛОС выкл не пишет " << voiceBlocked << "\n";
+        if (pk > 1e-4f || pk2 < 0.05f || ! voiceBlocked) return 1;
+    }
     // все звуки дают конечный, ненулевой сигнал
     for (int pr = 0; pr < Sounds::numPresets(); ++pr)
     {
@@ -477,6 +506,13 @@ int main()
                 const int si = z.session.selected;
                 const bool moodPick = si >= 0 && vs[(size_t) si].mood == 1 && z.session.chords.size() == vs[(size_t) si].chords.size()
                                       && z.session.chords[0].degree == vs[(size_t) si].chords[0].degree;
+                {
+                    int powers = 0;
+                    for (auto* c : ed->getChildren())
+                        if (auto* t = dynamic_cast<juce::ToggleButton*> (c)) if (t->getProperties()["style"].toString() == "power") ++powers;
+                    std::cout << "Кнопки питания в шапках: " << powers << "\n";
+                    if (powers != 5) return 1;
+                }
                 {
                     std::vector<OctaveWheel*> wheels;
                     for (auto* c : ed->getChildren()) if (auto* w = dynamic_cast<OctaveWheel*> (c)) wheels.push_back (w);

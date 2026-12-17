@@ -1,3 +1,4 @@
+#include <set>
 #include "Analyzer.h"
 #include <algorithm>
 #include <cmath>
@@ -52,19 +53,23 @@ static double corr (const double* a, const double* b)
     return (da > 0 && db > 0) ? num / std::sqrt (da * db) : 0.0;
 }
 
-Analysis analyse (const NoteList& notes, double beatsPerBar, int forcedBars)
+KeyGuess detectKey (const NoteList& notes)
 {
-    Analysis a;
-    a.beatsPerBar = beatsPerBar;
-    if (notes.empty()) return a;
-
+    KeyGuess g;
+    if (notes.empty()) return g;
     // Крумханзль–Шмуклер: гистограмма классов высот с весом длительности
     static const double majorP[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
     static const double minorP[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
     double hist[12] = {};
     for (auto& n : notes) hist[n.pitch % 12] += std::max (0.1, n.length);
+    std::set<int> pcs;
+    for (auto& n : notes) pcs.insert (n.pitch % 12);
+    // первая и последняя по времени нота (ноты могут прийти не по порядку)
+    const MNote* first = &notes.front();
+    const MNote* last = &notes.front();
+    for (auto& n : notes) { if (n.start < first->start) first = &n; if (n.start >= last->start) last = &n; }
 
-    double best = -2.0;
+    double best = -1e9, second = -1e9;
     for (int root = 0; root < 12; ++root)
     {
         double rot[12];
@@ -80,11 +85,32 @@ Analysis analyse (const NoteList& notes, double beatsPerBar, int forcedBars)
         }
         total = std::max (total, 1e-9);
         // тоника в конце/начале — небольшой бонус
-        const double tonicBonusMaj = 0.05 * ((notes.back().pitch % 12) == root) + 0.03 * ((notes.front().pitch % 12) == root);
-        const double cMaj = corr (rot, majorP) - 1.5 * outMaj / total + tonicBonusMaj;
-        const double cMin = corr (rot, minorP) - 1.5 * outMin / total + tonicBonusMaj;
-        if (cMaj > best) { best = cMaj; a.keyRoot = root; a.minor = false; }
-        if (cMin > best) { best = cMin; a.keyRoot = root; a.minor = true; }
+        const double tonicBonus = 0.05 * ((last->pitch % 12) == root) + 0.03 * ((first->pitch % 12) == root);
+        const double c[2] = { corr (rot, majorP) - 1.5 * outMaj / total + tonicBonus,
+                              corr (rot, minorP) - 1.5 * outMin / total + tonicBonus };
+        for (int m = 0; m < 2; ++m)
+        {
+            if (c[m] > best) { second = best; best = c[m]; g.root = root; g.minor = m == 1; }
+            else if (c[m] > second) second = c[m];
+        }
+    }
+    // уверенность: отрыв лучшей тональности от второй и сколько разных нот звучало
+    const double margin = best - second;
+    const double variety = juce::jlimit (0.0, 1.0, ((double) pcs.size() - 2.0) / 4.0);
+    g.confidence = (float) juce::jlimit (0.0, 1.0, (0.35 + margin * 4.0) * (0.4 + 0.6 * variety));
+    g.valid = true;
+    return g;
+}
+
+Analysis analyse (const NoteList& notes, double beatsPerBar, int forcedBars)
+{
+    Analysis a;
+    a.beatsPerBar = beatsPerBar;
+    if (notes.empty()) return a;
+
+    {
+        const auto k = detectKey (notes);
+        a.keyRoot = k.root; a.minor = k.minor;
     }
     setKey (a, a.keyRoot, a.minor);
 

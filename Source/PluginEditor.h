@@ -154,7 +154,11 @@ private:
     juce::Label advLabel, strengthLabel, drumLabel;
     juce::Rectangle<int> voiceNoteRect, meterRect;
     int lastVoiceTakes = 0, slowTick = 0;
-    struct Module { juce::Rectangle<int> r; juce::String title; juce::Colour c; bool arrows = true; };
+    struct Module { juce::Rectangle<int> r; juce::String title; juce::Colour c; bool arrows = true; int led = 1; };
+    juce::ToggleButton voicePower, outPower;   // питание ГОЛОС / ВЫХОД (аккорды, мелодия, ударные — их тумблеры в шапках)
+    juce::Label keyNowLabel;                   // «агент тональности»: в какой тональности звучит мелодия
+    void updateKeyNow();
+    int keyNowTick = 0;
     OctaveWheel melOctave, chordOctave;   // октава мелодии / аккордов (колесо мыши в шапке модуля)
     std::vector<Module> modules;
     juce::Rectangle<int> genreDisplay, rollCard, listCard, detailsCard;

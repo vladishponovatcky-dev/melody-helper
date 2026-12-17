@@ -3,6 +3,9 @@
 
 namespace Analyzer
 {
+    // «агент тональности»: в какой тональности звучат ноты (Крумханзль–Шмуклер), уверенность 0..1
+    struct KeyGuess { int root = 0; bool minor = false; float confidence = 0.0f; bool valid = false; };
+    KeyGuess detectKey (const NoteList& notes);
     // Убирает дубликаты (из-за повторов петли), сдвигает фразу к началу такта
     NoteList normalise (const NoteList& raw, double beatsPerBar);
     // forcedBars > 0 — длина задана вручную
